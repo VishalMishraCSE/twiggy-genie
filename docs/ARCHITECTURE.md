@@ -6,26 +6,31 @@
 
 ```mermaid
 flowchart LR
-  Browser["Browser (Incognito-safe 1st-party cookies)"] --> WebW["twiggy-genie-web (Workers Static Assets + Proxy)"]
-  WebW -->|"/api/*, /mcp, /health, /ready (Service Binding)"| ApiW["twiggy-genie-api (Hono Worker)"]
+  Browser["Browser (Incognito-safe 1st-party cookies)"] --> WebW["twiggy-genie-web (Static Assets + _headers + Proxy)"]
+  WebW -->|"/api/*, /mcp, /health, /ready (Service Binding)"| ApiW["twiggy-genie-api (Thin Front Worker, <=10 ms CPU)"]
   MCPClients["Claude Desktop / Cursor / MCP Inspector"] -->|Bearer Token| ApiW
-  ApiW --> MCP["/mcp (@modelcontextprotocol/server v2)"]
-  ApiW --> Genie["Genie Agent (AI SDK v7 + Workers AI)"]
-  Genie -->|In-process Request to /mcp — no DB shortcut| MCP
-  Genie --> WAI["Cloudflare Workers AI (GLM-4.7-Flash / Llama 3.3 70B)"]
+  ApiW --> RL["RateLimitDO (SQLite DO, 429 + Retry-After)"]
+  ApiW --> Auth["AuthDO (SQLite DO, 100k PBKDF2 + rehash)"]
+  ApiW --> MCP["McpDO (SQLite DO, /mcp v2, 10 tools)"]
+  ApiW --> Chat["ChatDO (1 SQLite DO / conversation, 30s CPU)"]
+  Chat -->|"In-process /mcp — no DB shortcut"| MCP
+  Chat --> WAI["Workers AI (GLM-4.7-Flash -> Llama 3.3 70B)"]
+  Chat -.->|"Optional fallback"| Gem["Gemini REST (GEMINI_API_KEY)"]
   ApiW --> Core["packages/core (Guardrails, Pricing, ETA, FSM)"]
   MCP --> Core
-  ApiW --> D1[("Cloudflare D1 (SQLite, 16 tables)")]
+  ApiW --> D1[("Cloudflare D1 (SQLite, 16 tables, 7-day PITR)")]
+  Auth --> D1
   MCP --> D1
+  Cron["Daily Cron (03:00 UTC)"] -->|"cleanupExpiredData (eval/expired only)"| D1
   Evals["evals/ (pnpm eval)"] -->|/api/eval/token + /mcp + Chat| WebW
 ```
 
 ## Packages
 
 - `packages/core`: Pure domain logic with zero DB/HTTP coupling — Zod schemas, allergen normalizer, diet matrix, fail-closed `checkDish(user, dish)`, pricing calculator, Haversine ETA, IST opening hours (injectable clock, midnight wrap), single-restaurant cart invariants, order FSM + cancel rules, confirmation token hashing/binding, prompt-injection sanitizer, stable error code registry.
-- `apps/worker`: **Production Cloudflare Worker** (Hono, D1 `twiggy-genie-db`, **Workers AI** via `agents/models/ai-sdk` with optional external LLM secret overrides, stateless `/mcp` v2, D1-persisted Genie FSM, WebCrypto PBKDF2-SHA256 100k password hashing).
+- `apps/worker`: **Production Cloudflare Worker** (thin Hono front Worker delegating auth/MCP/chat/rate-limits to 4 SQLite-backed Durable Objects: `AuthDO`, `McpDO`, `ChatDO`, `RateLimitDO`; D1 `twiggy-genie-db` with transient read retry and 5-min catalog cache; native `env.AI.run` loop with reserved tool-free final answer step, tool-returned `dishId` allow-list, code-gated `place_order`/`cancel_order`, optional plain-fetch Gemini REST fallback via `GEMINI_API_KEY`, manual ordering fallback; 100,000-iteration WebCrypto PBKDF2-SHA256 with transparent rehash of weaker legacy hashes at login; single daily Cron cleanup at `03:00 UTC`).
 - `apps/server`: Reference Fastify + PostgreSQL/Neon server (argon2id, full integration/contract/adversarial test suite).
-- `apps/web`: Next.js 16 + Tailwind v4 frontend built as a static export and fronted by `apps/web/worker/index.ts` (same-origin Service Binding proxy + Next.js 16 RSC path rewrite + dynamic shell routing).
+- `apps/web`: Next.js 16 + Tailwind v4 frontend built as a static export with `error.tsx`, `global-error.tsx`, `loading.tsx`, dropped-stream `/api/cart` + `/api/orders` recovery, and `public/_headers` security headers, fronted by `apps/web/worker/index.ts` (same-origin Service Binding proxy + JSON 503 wrapper + RSC path rewrite).
 - `evals`: End-to-end eval harness over all 40 dataset intents + held-out paraphrases + Hinglish + adversarial suite.
 
 ## Data Model
@@ -73,6 +78,8 @@ Ask **at most one** clarifying question only when the answer would change what g
 - **Raw descriptions retained in DB, omitted in MCP responses by default:** Allows honest adversarial testing of prompt-injection resilience while keeping tool responses minimal and safe by default.
 - **Persisted transition timestamps for simulator:** Zero reliance on fragile in-memory `setTimeout` chains; survives server restarts cleanly.
 - **Single-origin Cloudflare Web + API Service Binding:** Eliminates cross-origin/third-party cookie blocking on `*.workers.dev` (PSL) so `httpOnly` sessions + CSRF work reliably in Incognito while keeping secrets isolated inside `twiggy-genie-api`.
-- **Cloudflare Workers AI (`agents/models/ai-sdk`):** Uses `@cf/zai-org/glm-4.7-flash` primary + `@cf/meta/llama-3.3-70b-instruct-fp8-fast` fallback inside the free 10,000 Neurons/day tier with zero external API keys; optional Gemini/Groq/OpenRouter keys remain supported.
-- **PBKDF2-SHA256 (100k, WebCrypto) on Workers vs `argon2id` on Node (`apps/server`):** Keeps password hashing inside the 10 ms Workers Free CPU limit using BoringSSL native crypto while retaining `argon2id` in the Node/Postgres reference backend.
+- **Thin front Worker + 4 SQLite Durable Objects (`AuthDO`, `ChatDO`, `McpDO`, `RateLimitDO`):** Keeps front-Worker CPU inside the Free Plan `10 ms` limit (`2–10 ms` observed live) while moving 100k PBKDF2, `/mcp`, and multi-step chat loops onto SQLite DOs with a `30 s` CPU budget per request (`17–48 ms` observed live).
+- **Cloudflare Workers AI (`env.AI.run`) + Gemini REST fallback + manual fallback:** Uses `@cf/zai-org/glm-4.7-flash` primary and `@cf/meta/llama-3.3-70b-instruct-fp8-fast` fallback inside the free 10,000 Neurons/day tier; falls back to plain-fetch Gemini REST if `GEMINI_API_KEY` is configured as a Worker secret, and finally to manual ordering links (`/browse`, `/solver`, `/group`) with all code guardrails intact.
+- **PBKDF2-SHA256 (100k, WebCrypto) inside `AuthDO` vs `argon2id` on Node (`apps/server`):** Restores full 100,000 iterations with transparent rehash of weaker legacy hashes at login while staying well below the DO CPU limit; Node/Postgres reference server retains `argon2id`.
+- **Single daily cleanup Cron (`0 3 * * *` UTC), zero keep-awake pings:** Purges expired tokens, confirmations, sessions, group orders, stale empty carts, and `role='eval'` users older than 24h while preserving `demo.*` and regular user accounts. `/health` touches zero DB/AI; `/health/deep` checks D1 and is globally rate-limited to `1/day`.
 - **Single-source fees:** Dataset omits fee columns; centralized constants in `packages/core/src/pricing.ts` keep cart, preview, place, Meal Solver, and Group Split exact to the paisa.
