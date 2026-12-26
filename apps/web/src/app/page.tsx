@@ -58,6 +58,7 @@ export default function GenieChatPage() {
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
   const [input, setInput] = useState("");
+  const [voiceStopSignal, setVoiceStopSignal] = useState(0);
   const [cart, setCart] = useState<CartView | null>(null);
   const [fsmState, setFsmState] = useState<string>("browsing");
   const [awaitingHighValue, setAwaitingHighValue] = useState(false);
@@ -161,6 +162,7 @@ export default function GenieChatPage() {
     }
     setErrorMsg(null);
     setNoticeMsg(null);
+    setVoiceStopSignal((n) => n + 1);
     setStreaming(true);
     setLiveTrace([]);
 
@@ -703,6 +705,9 @@ export default function GenieChatPage() {
           {/* Sleek Dark Glass Input Bar — always visible at bottom of viewport */}
           <div className="shrink-0 space-y-2 border-t border-[var(--border)] bg-[var(--surface)]/95 px-3 py-2.5 sm:px-5 sm:py-3">
             <VoiceControls
+              currentInput={input}
+              stopSignal={voiceStopSignal}
+              onLiveTranscript={(text) => setInput(text)}
               onTranscriptReady={(t) => void sendMessage(t)}
               lastAssistantReply={messages.filter((m) => m.role === "assistant").at(-1)?.content}
             />
