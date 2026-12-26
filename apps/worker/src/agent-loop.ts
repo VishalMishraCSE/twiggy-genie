@@ -83,6 +83,16 @@ function buildFinalSummaryFromTrace(
   return parts.join(" ");
 }
 
+export function stripNullToolArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (v !== null && v !== undefined) {
+      cleaned[k] = v;
+    }
+  }
+  return cleaned;
+}
+
 export async function runWorkersAiAgentLoop(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ai: any;
@@ -96,7 +106,7 @@ export async function runWorkersAiAgentLoop(params: {
   maxToolSteps?: number;
   maxToolCalls?: number;
 }): Promise<{ reply: string; inputTokens: number; outputTokens: number; synthesizedFinal: boolean }> {
-  const stepTimeoutMs = params.stepTimeoutMs ?? 18_000;
+  const stepTimeoutMs = params.stepTimeoutMs ?? 24_000;
   const maxToolSteps = params.maxToolSteps ?? MAX_TOOL_STEPS;
   const maxToolCalls = params.maxToolCalls ?? MAX_TOOL_CALLS_PER_TURN;
 
@@ -142,7 +152,8 @@ export async function runWorkersAiAgentLoop(params: {
 
     messages.push({
       role: "assistant",
-      content: contentText || null,
+      // Workers AI Llama 3.3 schema requires string content (rejects null on tool-call assistant turns)
+      content: contentText,
       tool_calls: rawCalls.map((tc, i) => ({
         id: tc.id ?? `call_${step}_${i}`,
         type: "function",
@@ -182,7 +193,7 @@ export async function runWorkersAiAgentLoop(params: {
       } else if (rawArgs && typeof rawArgs === "object") {
         parsedArgs = rawArgs as Record<string, unknown>;
       }
-      const toolOut = await params.executeTool(name, parsedArgs);
+      const toolOut = await params.executeTool(name, stripNullToolArgs(parsedArgs));
       collected.push({ name, result: toolOut });
       messages.push({
         role: "tool",

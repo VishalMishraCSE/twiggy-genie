@@ -4,6 +4,7 @@ import {
   callGeminiRestFallback,
   looksLikePreambleOnly,
   runWorkersAiAgentLoop,
+  stripNullToolArgs,
 } from "../src/agent-loop.js";
 import {
   TARGET_PBKDF2_ITERATIONS,
@@ -107,6 +108,56 @@ describe("apps/worker agent-loop (final synthesis, preamble recovery, timeout, G
     expect(out.reply).toBe("Gemini safe reply");
     expect(out.inputTokens).toBe(40);
     expect(MANUAL_ORDERING_FALLBACK_MESSAGE).toContain("/browse");
+  });
+
+  it("strips null tool args and sends string content on assistant tool-call turns (Llama 3.3 compat)", async () => {
+    expect(
+      stripNullToolArgs({ maxPriceRupees: 300, minRating: 0, vegOnly: true, maxEtaMinutes: null, maxSpiceLevel: undefined }),
+    ).toEqual({ maxPriceRupees: 300, minRating: 0, vegOnly: true });
+
+    let capturedArgs: Record<string, unknown> = {};
+    const capturedMessages: Array<Record<string, unknown>> = [];
+    let step = 0;
+    const mockAi = {
+      async run(_model: string, payload: { messages: Array<Record<string, unknown>> }) {
+        step += 1;
+        if (step === 2) {
+          capturedMessages.push(...payload.messages);
+          return { response: "Found spicy veg options.", usage: { prompt_tokens: 10, completion_tokens: 5 } };
+        }
+        return {
+          response: null,
+          tool_calls: [
+            {
+              id: "c1",
+              function: {
+                name: "search_restaurants",
+                arguments: JSON.stringify({ maxPriceRupees: 300, maxEtaMinutes: null, minSpiceLevel: 3 }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        };
+      },
+    };
+    const res = await runWorkersAiAgentLoop({
+      ai: mockAi,
+      modelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      systemPrompt: "sys",
+      history: [],
+      userText: "spicy veg",
+      toolDefs: [{ name: "search_restaurants", description: "s", parameters: { type: "object" } }],
+      executeTool: async (_name, args) => {
+        capturedArgs = args;
+        return { restaurants: [] };
+      },
+      stepTimeoutMs: 5000,
+    });
+    expect(res.reply).toBe("Found spicy veg options.");
+    expect(capturedArgs).toEqual({ maxPriceRupees: 300, minSpiceLevel: 3 });
+    const assistantToolMsg = capturedMessages.find((m) => m.role === "assistant" && Array.isArray(m.tool_calls));
+    expect(assistantToolMsg).toBeDefined();
+    expect(typeof assistantToolMsg?.content).toBe("string");
   });
 });
 

@@ -759,7 +759,7 @@ export class ChatDO extends DurableObject<WorkerEnv> {
                   userText: text,
                   toolDefs: nativeToolDefs,
                   executeTool: execTool,
-                  stepTimeoutMs: 18_000,
+                  stepTimeoutMs: 24_000,
                   maxToolSteps: MAX_TOOL_STEPS,
                   maxToolCalls: MAX_TOOL_CALLS_PER_TURN,
                 });
