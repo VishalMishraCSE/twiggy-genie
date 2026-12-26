@@ -2,7 +2,7 @@
 
 AI-powered food ordering platform with a Commerce API, stateless Streamable HTTP MCP server (`/mcp`), and Genie — a guardrail-enforced ordering agent that operates exclusively over `/mcp`.
 
-> Status: **Phase 2 complete** (Core guardrails, Drizzle schema/seed, Fastify REST API, simulator, stateless `/mcp` v2 + 2025-era compatibility). Genie agent & Next.js web app come in Phase 3.
+> Status: **Phase 3 complete** (Core guardrails, Drizzle schema/seed, Fastify REST API, simulator, stateless `/mcp` v2 + 2025 compat, Genie MCP-client-only agent + FSM confirmation gate, Next.js 16 + Tailwind v4 web app with streaming **G1** tool trace & live cart). Evals harness comes in Phase 4.
 
 ## Repository Layout
 
@@ -102,15 +102,15 @@ npx @modelcontextprotocol/inspector
 
 | ID | Feature | Status | How to Try |
 | --- | --- | --- | --- |
-| M1 | Auth, profile, MCP tokens, `/api/eval/token` | working (API + tests) | `apps/server/tests/security-isolation.test.ts` (UI in Phase 3) |
-| M2 | Commerce API, ETA, IST hours, simulator | working (API + tests) | `apps/server/tests/commerce-simulator.test.ts` |
-| M3 | MCP server (`/mcp`, 10 tools, confirmations) | working (API + tests) | `apps/server/tests/contract.test.ts`, `mcp-adversarial.test.ts` |
-| M4 | Genie agent (MCP-client-only, FSM gate) | not built (Phase 3) | — |
-| M5 | Guardrails in code (`checkDish`, fail-closed) | working (core + MCP + adversarial tests) | `packages/core/tests/guardrails.test.ts`, `apps/server/tests/mcp-adversarial.test.ts` |
+| M1 | Auth, profile, MCP tokens, `/api/eval/token` | working (API + UI + tests) | `/login`, `/signup`, `/profile` |
+| M2 | Commerce API, ETA, IST hours, simulator | working (API + UI + tests) | `/browse`, `/orders`, `commerce-simulator.test.ts` |
+| M3 | MCP server (`/mcp`, 10 tools, confirmations) | working (API + 2025 compat + tests) | `contract.test.ts`, `mcp-adversarial.test.ts` |
+| M4 | Genie agent (MCP-client-only, FSM gate) | working (code + unit/MCP tests; live LLM needs API key in `.env`) | `/`, `agent-fsm.test.ts`, `agent-mcp.test.ts` |
+| M5 | Guardrails in code (`checkDish`, fail-closed) | working (core + MCP + agent + adversarial tests) | `guardrails.test.ts`, `mcp-adversarial.test.ts`, `agent-mcp.test.ts` |
 | M6 | Evals (`pnpm eval`, 40 intents + held-out) | not built (Phase 4) | — |
-| G1 | Streaming + tool-call trace + live cart | not built (Phase 3) | — |
+| G1 | Streaming + tool-call trace + live cart | working (built; Playwright spec authored, awaiting browser run) | `/` |
 | G2 | Preference memory | not built (Phase 5) | — |
-| G3 | Live order tracking (SSE + reconnect) | partial (backend SSE endpoint + isolation test ready; UI in Phase 5) | `GET /api/orders/:id/events` |
+| G3 | Live order tracking (SSE + reconnect) | working (SSE backend + UI reconnect indicator) | `/orders/[id]` |
 | S1 | Safe Group Order | not built (Phase 5) | — |
 | S2 | Meal Solver | not built (Phase 5) | — |
 | S3 | Safety Receipt | not built (Phase 5) | — |
@@ -126,3 +126,4 @@ Updated every phase. *The "What I reviewed or changed" column is intentionally l
 | Phase 0 | Antigravity (Gemini) | Dataset audit (`twiggy_genie_v1`), prompt-vs-brief discrepancies, `.agents/rules/project.md`, implementation plan & requirement matrix | |
 | Phase 1 | Antigravity (Gemini) | Monorepo scaffold, CI + gitleaks config, `docs/*`, `packages/core` domain/guardrails + unit tests, Drizzle schema/migrations/seed + seed tests | |
 | Phase 2 | Antigravity (Gemini) | Fastify server, auth/CSRF/tokens, `/api/eval/token`, commerce API, persisted simulator, SSE endpoint, stateless `/mcp` v2 (10 tools + 2025 fallback), contract/isolation/commerce/adversarial tests | |
+| Phase 3 | Antigravity (Gemini) | Genie agent (Vercel AI SDK v7, MCP-client-only HTTP `/mcp`, FSM gate, Hinglish/English confirmation parser, tighten-only constraints), `conversations` migration, `POST /api/chat` SSE, Next.js 16 + Tailwind v4 web app (`/` **G1**, `/login`, `/signup`, `/browse`, `/orders`, `/orders/[id]`, `/profile`), Playwright smoke spec, unit/MCP agent tests | |

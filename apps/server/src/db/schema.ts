@@ -287,3 +287,63 @@ export const orderEvents = pgTable(
     index("order_events_order_id_idx").on(t.orderId),
   ],
 );
+
+export const genieFsmStateEnum = pgEnum("genie_fsm_state", [
+  "browsing",
+  "cart",
+  "previewed",
+  "awaiting_yes",
+  "awaiting_second_yes",
+  "placed",
+]);
+
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default("New order"),
+    fsmState: genieFsmStateEnum("fsm_state").notNull().default("browsing"),
+    constraintsJson: jsonb("constraints_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    pendingConfirmationId: text("pending_confirmation_id"),
+    pendingCartVersion: integer("pending_cart_version"),
+    pendingTotalPaise: integer("pending_total_paise"),
+    pendingNeedsHighValue: boolean("pending_needs_high_value").notNull().default(false),
+    pendingNeedsBudgetAck: boolean("pending_needs_budget_ack").notNull().default(false),
+    pendingPreviewExpiresAt: timestamp("pending_preview_expires_at", {
+      withTimezone: true,
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("conversations_user_updated_idx").on(t.userId, t.updatedAt)],
+);
+
+export const conversationMessages = pgTable(
+  "conversation_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    role: text("role").notNull(), // "user" | "assistant" | "system"
+    content: text("content").notNull(),
+    toolTraceJson: jsonb("tool_trace_json")
+      .$type<Array<Record<string, unknown>>>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    fsmStateSnapshot: genieFsmStateEnum("fsm_state_snapshot"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("conversation_messages_conv_created_idx").on(
+      t.conversationId,
+      t.createdAt,
+    ),
+  ],
+);

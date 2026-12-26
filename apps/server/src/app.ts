@@ -22,10 +22,18 @@ import {
   createErrorPayload,
   resolveClock,
 } from "@twiggy/core";
-import { sql } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
+import { runGenieTurn } from "./agent/genie.js";
+import type { ConversationConstraints } from "./agent/constraints.js";
+import {
+  createInitialGateState,
+  type ConversationGateState,
+  type GenieFsmState,
+} from "./agent/state-machine.js";
 import type { AppConfig } from "./config.js";
+import * as schema from "./db/schema.js";
 import {
   extractBearerToken,
   requireAuthenticatedUser,
@@ -70,11 +78,13 @@ import {
 } from "./services/orders.js";
 import { startSimulatorLoop } from "./services/simulator.js";
 
+import { sql } from "drizzle-orm";
 export interface BuildAppOptions {
   config: AppConfig;
   db: AnyPgDb;
   getNow?: () => Date;
   startSimulator?: boolean;
+  genieMcpBaseUrl?: string;
 }
 
 function setAuthCookies(
@@ -555,6 +565,232 @@ export async function buildApp(options: BuildAppOptions) {
     };
     request.raw.on("close", cleanup);
     request.raw.on("error", cleanup);
+  });
+
+  // --- Conversations & Genie Streaming Chat (G1, strictly MCP-client-only) ---
+  app.get("/api/conversations", async (request) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins, false);
+    const list = await db
+      .select({
+        id: schema.conversations.id,
+        title: schema.conversations.title,
+        fsmState: schema.conversations.fsmState,
+        updatedAt: schema.conversations.updatedAt,
+      })
+      .from(schema.conversations)
+      .where(eq(schema.conversations.userId, auth.user.id))
+      .orderBy(desc(schema.conversations.updatedAt))
+      .limit(25);
+    return { conversations: list };
+  });
+
+  app.get("/api/conversations/:id", async (request) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins, false);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const [conv] = await db
+      .select()
+      .from(schema.conversations)
+      .where(and(eq(schema.conversations.id, id), eq(schema.conversations.userId, auth.user.id)))
+      .limit(1);
+    if (!conv) {
+      throw new TwiggyDomainError("NOT_FOUND", "Conversation not found.", "Start a new chat.");
+    }
+    const messages = await db
+      .select()
+      .from(schema.conversationMessages)
+      .where(eq(schema.conversationMessages.conversationId, conv.id))
+      .orderBy(asc(schema.conversationMessages.createdAt));
+    return {
+      conversation: {
+        id: conv.id,
+        title: conv.title,
+        fsmState: conv.fsmState,
+        constraints: conv.constraintsJson,
+        pendingNeedsHighValue: conv.pendingNeedsHighValue,
+        pendingNeedsBudgetAck: conv.pendingNeedsBudgetAck,
+        hasPendingConfirmation: Boolean(conv.pendingConfirmationId),
+      },
+      messages: messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        toolTrace: m.toolTraceJson,
+        fsmState: m.fsmStateSnapshot,
+        createdAt: m.createdAt.toISOString(),
+      })),
+    };
+  });
+
+  app.post("/api/chat", async (request, reply) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins);
+    const body = z
+      .object({
+        conversationId: z.string().uuid().optional(),
+        message: z.string().max(2000).default(""),
+        confirmAction: z.enum(["confirm", "cancel"]).optional(),
+      })
+      .parse(request.body);
+
+    const userText =
+      body.message.trim() ||
+      (body.confirmAction === "confirm"
+        ? "Yes, confirm order."
+        : body.confirmAction === "cancel"
+          ? "Cancel confirmation."
+          : "");
+    if (!userText) {
+      throw new TwiggyDomainError(
+        "VALIDATION_ERROR",
+        "Message cannot be empty.",
+        "Enter what you'd like to eat.",
+      );
+    }
+
+    const now = getNow();
+    let conv: typeof schema.conversations.$inferSelect | undefined;
+    if (body.conversationId) {
+      [conv] = await db
+        .select()
+        .from(schema.conversations)
+        .where(
+          and(
+            eq(schema.conversations.id, body.conversationId),
+            eq(schema.conversations.userId, auth.user.id),
+          ),
+        )
+        .limit(1);
+      if (!conv) {
+        throw new TwiggyDomainError("NOT_FOUND", "Conversation not found.", "Start a new chat.");
+      }
+    } else {
+      const initial = createInitialGateState();
+      [conv] = await db
+        .insert(schema.conversations)
+        .values({
+          userId: auth.user.id,
+          title: userText.slice(0, 60),
+          fsmState: initial.fsmState,
+          constraintsJson: {},
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+    }
+
+    const historyRows = await db
+      .select({
+        role: schema.conversationMessages.role,
+        content: schema.conversationMessages.content,
+      })
+      .from(schema.conversationMessages)
+      .where(eq(schema.conversationMessages.conversationId, conv!.id))
+      .orderBy(asc(schema.conversationMessages.createdAt));
+
+    const history = historyRows
+      .filter((r): r is { role: "user" | "assistant"; content: string } => r.role === "user" || r.role === "assistant")
+      .slice(-12);
+
+    await db.insert(schema.conversationMessages).values({
+      conversationId: conv!.id,
+      role: "user",
+      content: userText,
+      toolTraceJson: [],
+      fsmStateSnapshot: conv!.fsmState,
+      createdAt: now,
+    });
+
+    // If caller sent a bearer token, forward it directly to /mcp.
+    // If cookie-authenticated, mint a short-lived hashed MCP token scoped to auth.user.id and revoke in finally!
+    let bearerToken = auth.via === "bearer" ? extractBearerToken(request.headers.authorization) : undefined;
+    let tempTokenId: string | undefined;
+    if (!bearerToken) {
+      const minted = await createMcpToken(db, auth.user.id, "genie-ephemeral", 1, now);
+      bearerToken = minted.token;
+      tempTokenId = minted.id;
+    }
+
+    const mcpBase =
+      options.genieMcpBaseUrl ??
+      config.GENIE_MCP_BASE_URL ??
+      `http://127.0.0.1:${config.PORT}`;
+    const mcpUrl = `${mcpBase.replace(/\/$/, "")}/mcp`;
+
+    const gateState: ConversationGateState = {
+      fsmState: conv!.fsmState as GenieFsmState,
+      pendingConfirmationId: conv!.pendingConfirmationId,
+      pendingCartVersion: conv!.pendingCartVersion,
+      pendingTotalPaise: conv!.pendingTotalPaise,
+      pendingNeedsHighValue: conv!.pendingNeedsHighValue,
+      pendingNeedsBudgetAck: conv!.pendingNeedsBudgetAck,
+      pendingPreviewExpiresAt: conv!.pendingPreviewExpiresAt,
+    };
+
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+
+    const writeSse = (event: string, data: unknown) => {
+      if (reply.raw.writableEnded) return;
+      reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    writeSse("conversation", { conversationId: conv!.id });
+
+    try {
+      const result = await runGenieTurn({
+        user: auth.user,
+        userMessage: userText,
+        confirmAction: body.confirmAction,
+        history,
+        gateState,
+        constraints: conv!.constraintsJson as Partial<ConversationConstraints>,
+        mcpUrl,
+        bearerToken,
+        config,
+        now,
+        onEvent: (ev) => writeSse(ev.type, ev),
+      });
+
+      await db
+        .update(schema.conversations)
+        .set({
+          fsmState: result.nextGateState.fsmState,
+          constraintsJson: result.nextConstraints as unknown as Record<string, unknown>,
+          pendingConfirmationId: result.nextGateState.pendingConfirmationId,
+          pendingCartVersion: result.nextGateState.pendingCartVersion,
+          pendingTotalPaise: result.nextGateState.pendingTotalPaise,
+          pendingNeedsHighValue: result.nextGateState.pendingNeedsHighValue,
+          pendingNeedsBudgetAck: result.nextGateState.pendingNeedsBudgetAck,
+          pendingPreviewExpiresAt: result.nextGateState.pendingPreviewExpiresAt,
+          updatedAt: getNow(),
+        })
+        .where(eq(schema.conversations.id, conv!.id));
+
+      await db.insert(schema.conversationMessages).values({
+        conversationId: conv!.id,
+        role: "assistant",
+        content: result.reply,
+        toolTraceJson: result.toolTrace as unknown as Array<Record<string, unknown>>,
+        fsmStateSnapshot: result.nextGateState.fsmState,
+        createdAt: getNow(),
+      });
+    } catch (err) {
+      request.log.error({ err }, "Genie chat stream failed");
+      writeSse("error", {
+        message: err instanceof Error ? err.message : "Genie failed to respond.",
+      });
+    } finally {
+      if (tempTokenId) {
+        await revokeMcpToken(db, auth.user.id, tempTokenId, getNow()).catch(() => {});
+      }
+      if (!reply.raw.writableEnded) {
+        reply.raw.end();
+      }
+    }
   });
 
   // --- REQUIRED CONTRACT: /mcp (stateless Streamable HTTP, spec 2026-07-28 + 2025 fallback) ---

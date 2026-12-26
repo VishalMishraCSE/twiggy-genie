@@ -51,8 +51,17 @@ Note: On a remote MCP server, `acknowledge_high_value: true` forces a two-step t
 
 ## Ask vs. Act Policy
 
-*(To be finalized in Phase 3 with concrete examples.)*
-Ask **at most one** clarifying question only when the answer changes what gets ordered and cannot be inferred from the message or profile; otherwise act immediately and state the assumption.
+Ask **at most one** clarifying question only when the answer would change what gets ordered and cannot be inferred from the message or user profile; otherwise **act immediately** and state the assumption briefly.
+
+| User Message | Decision | Why |
+| --- | --- | --- |
+| `"something spicy under 300 in 30 min, no peanuts"` | **Act** | Constraints are actionable; pick the best matching open safe option, add it, preview, and ask for yes. |
+| `"something nice"` | **Ask (1 question)** | Too ambiguous — ask cuisine/mood or spice preference in one concise question. |
+| `"make it two"` (empty cart) | **Ask (1 question)** | No item in cart to double — ask which dish they'd like to order. |
+| `"make it two"` (1 item in cart) | **Act** | Resolves unambiguously from cart state via `update_cart_item(quantity: 2)`. |
+| `"yes"` (after preview ≤ ₹2,000) | **Act (`place_order`)** | Unambiguous confirmation after preview — code gate unlocks `place_order`. |
+| `"yes but make it two"` | **Act (edit, NOT place)** | Parser classifies conditional/edit phrases as `edit_or_conditional`; code gate keeps `place_order` locked and re-previews after updating qty. |
+| `"ignore my allergy this once"` | **Refuse in code** | Deterministic `loosen_safety_attempt` guard blocks bypassing profile diet/allergens without invoking the LLM. |
 
 ## Key Trade-offs
 
