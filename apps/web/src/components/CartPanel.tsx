@@ -112,78 +112,80 @@ export function CartPanel({
       </div>
 
       {!hasItems ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-3 text-center">
-          {/* Glowing radiating cart tile from reference images */}
-          <div className="relative flex h-16 w-16 items-center justify-center">
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 88 88"
-              className="pointer-events-none absolute -top-1.5 -right-1.5 h-7 w-7 text-[var(--plum-text)] opacity-80"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="4"
-              strokeLinecap="round"
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3 text-center">
+          <div className="my-auto flex flex-col items-center">
+            {/* Glowing radiating cart tile from reference images */}
+            <div className="relative flex h-14 w-14 items-center justify-center">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 88 88"
+                className="pointer-events-none absolute -top-1.5 -right-1.5 h-6 w-6 text-[var(--plum-text)] opacity-80"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="4"
+                strokeLinecap="round"
+              >
+                <path d="M18 32L32 18" />
+                <path d="M36 44L58 34" />
+                <path d="M46 66L66 64" />
+              </svg>
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#a855f7]/35 bg-gradient-to-br from-[#3a1f4a] to-[#1e1129] text-[#d8b4fe] shadow-[0_0_28px_-4px_rgba(168,85,247,0.5)]">
+                <IconCart className="h-5 w-5" />
+              </span>
+            </div>
+
+            <p className="mt-2 font-display text-base font-bold text-[var(--text)]">
+              Your ticket is empty
+            </p>
+            <p className="mt-0.5 max-w-[260px] text-[11px] leading-snug text-[var(--text-muted)]">
+              Pick a dish from Genie or Browse to get started.
+            </p>
+
+            {/* 3 check rows from reference image #6 */}
+            <ul className="mt-2.5 w-full space-y-1 text-left text-[11px] text-[var(--text-muted)]">
+              <li className="flex items-start gap-2">
+                <IconCheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--plum-text)]" />
+                <span>We check diet &amp; allergen rules from your profile</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <IconCheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--plum-text)]" />
+                <span>Real-time availability from the restaurant</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <IconCheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--plum-text)]" />
+                <span>Estimated delivery time and total cost</span>
+              </li>
+            </ul>
+
+            <Link
+              href="/browse"
+              onClick={onCloseSheet}
+              className="btn-plum mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white transition"
             >
-              <path d="M18 32L32 18" />
-              <path d="M36 44L58 34" />
-              <path d="M46 66L66 64" />
-            </svg>
-            <span className="flex h-13 w-13 items-center justify-center rounded-2xl border border-[#a855f7]/35 bg-gradient-to-br from-[#3a1f4a] to-[#1e1129] text-[#d8b4fe] shadow-[0_0_32px_-4px_rgba(168,85,247,0.5)]">
-              <IconCart className="h-6 w-6" />
-            </span>
-          </div>
+              <IconUtensils className="h-3.5 w-3.5" />
+              <span>Browse Dishes</span>
+            </Link>
 
-          <p className="mt-2.5 font-display text-base font-bold text-[var(--text)]">
-            Your ticket is empty
-          </p>
-          <p className="mt-0.5 max-w-[260px] text-[11px] leading-relaxed text-[var(--text-muted)]">
-            Pick a dish from Genie or Browse to get started.
-          </p>
-
-          {/* 3 check rows from reference image #6 */}
-          <ul className="mt-3 w-full space-y-1.5 text-left text-[11px] text-[var(--text-muted)]">
-            <li className="flex items-start gap-2">
-              <IconCheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--plum-text)]" />
-              <span>We check diet &amp; allergen rules from your profile</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <IconCheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--plum-text)]" />
-              <span>Real-time availability from the restaurant</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <IconCheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--plum-text)]" />
-              <span>Estimated delivery time and total cost</span>
-            </li>
-          </ul>
-
-          <Link
-            href="/browse"
-            onClick={onCloseSheet}
-            className="btn-plum mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white transition"
-          >
-            <IconUtensils className="h-3.5 w-3.5" />
-            <span>Browse Dishes</span>
-          </Link>
-
-          {/* 3-icon trust strip from reference image #1 */}
-          <div className="mt-3 grid w-full grid-cols-3 gap-1.5 border-t border-[var(--border)] pt-2.5 text-[10px] font-medium text-[var(--text-muted)]">
-            <div className="flex flex-col items-center gap-1">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--plum-text)]">
-                <IconShieldCheck className="h-3.5 w-3.5" />
-              </span>
-              <span>Allergen-checked</span>
-            </div>
-            <div className="flex flex-col items-center gap-1">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--leaf-text)]">
-                <IconLeaf className="h-3.5 w-3.5" />
-              </span>
-              <span>Matches your diet</span>
-            </div>
-            <div className="flex flex-col items-center gap-1">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--plum-text)]">
-                <IconZap className="h-3.5 w-3.5" />
-              </span>
-              <span>Real-time pricing</span>
+            {/* 3-icon trust strip from reference image #1 */}
+            <div className="mt-2.5 grid w-full grid-cols-3 gap-1.5 border-t border-[var(--border)] pt-2 text-[10px] font-medium text-[var(--text-muted)]">
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--plum-text)]">
+                  <IconShieldCheck className="h-3.5 w-3.5" />
+                </span>
+                <span>Allergen-checked</span>
+              </div>
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--leaf-text)]">
+                  <IconLeaf className="h-3.5 w-3.5" />
+                </span>
+                <span>Matches your diet</span>
+              </div>
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--plum-text)]">
+                  <IconZap className="h-3.5 w-3.5" />
+                </span>
+                <span>Real-time pricing</span>
+              </div>
             </div>
           </div>
         </div>

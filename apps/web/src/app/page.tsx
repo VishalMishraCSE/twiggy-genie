@@ -758,43 +758,43 @@ export default function GenieChatPage() {
           {itemCount === 0 && (
             <section
               aria-label="Quick actions"
-              className="shrink-0 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)]/90 p-3 shadow-[var(--shadow-card)]"
+              className="shrink-0 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)]/90 p-2.5 shadow-[var(--shadow-card)]"
             >
               <div className="flex items-center gap-1.5 font-display text-xs font-bold text-[var(--text)]">
                 <IconZap className="h-3.5 w-3.5 text-[var(--plum-text)]" />
                 <span>Quick Actions</span>
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                 <Link
                   href="/browse"
-                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2.5 transition hover:border-[var(--plum-text)]"
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2 transition hover:border-[var(--plum-text)]"
                 >
                   <IconUtensils className="h-3.5 w-3.5 text-[var(--plum-text)]" />
-                  <p className="mt-1 text-xs font-bold text-[var(--text)]">Browse Menus</p>
+                  <p className="mt-0.5 text-xs font-bold text-[var(--text)]">Browse Menus</p>
                   <p className="text-[10px] text-[var(--text-muted)]">Find dishes near you</p>
                 </Link>
                 <Link
                   href="/solver"
-                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2.5 transition hover:border-[var(--plum-text)]"
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2 transition hover:border-[var(--plum-text)]"
                 >
                   <IconCompass className="h-3.5 w-3.5 text-[var(--plum-text)]" />
-                  <p className="mt-1 text-xs font-bold text-[var(--text)]">Meal Solver</p>
+                  <p className="mt-0.5 text-xs font-bold text-[var(--text)]">Meal Solver</p>
                   <p className="text-[10px] text-[var(--text-muted)]">Multi-diner &amp; budget</p>
                 </Link>
                 <Link
                   href="/group"
-                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2.5 transition hover:border-[var(--plum-text)]"
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2 transition hover:border-[var(--plum-text)]"
                 >
                   <IconUsers className="h-3.5 w-3.5 text-[var(--plum-text)]" />
-                  <p className="mt-1 text-xs font-bold text-[var(--text)]">Group Order</p>
+                  <p className="mt-0.5 text-xs font-bold text-[var(--text)]">Group Order</p>
                   <p className="text-[10px] text-[var(--text-muted)]">Exact paise split</p>
                 </Link>
                 <Link
                   href="/profile"
-                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2.5 transition hover:border-[var(--plum-text)]"
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2 transition hover:border-[var(--plum-text)]"
                 >
                   <IconUser className="h-3.5 w-3.5 text-[var(--plum-text)]" />
-                  <p className="mt-1 text-xs font-bold text-[var(--text)]">Update Profile</p>
+                  <p className="mt-0.5 text-xs font-bold text-[var(--text)]">Update Profile</p>
                   <p className="text-[10px] text-[var(--text-muted)]">Diet &amp; allergens</p>
                 </Link>
               </div>
