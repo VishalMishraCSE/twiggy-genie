@@ -59,6 +59,7 @@ import {
   type SafeUser,
 } from "./db.js";
 import { AuthDO, ChatDO, McpDO, RateLimitDO, type WorkerEnv } from "./dos.js";
+import { createSoftBurstLimiter, safeJsonParse } from "./guards.js";
 
 export { AuthDO, ChatDO, McpDO, RateLimitDO };
 export type Env = WorkerEnv;
@@ -67,6 +68,11 @@ const SESSION_COOKIE = "twiggy_session";
 const CSRF_COOKIE = "twiggy_csrf";
 const MAX_JSON_BYTES = 32 * 1024;
 const MAX_MCP_BYTES = 64 * 1024;
+const softBurst = createSoftBurstLimiter({ limit: 600, windowMs: 60_000, maxEntries: 5_000 });
+const READY_CACHE_MS = 60_000;
+const WEATHER_CACHE_MS = 10 * 60_000;
+let readyCache: { count: number; expiresAtMs: number } | null = null;
+const weatherCache = new Map<string, { value: { source: "open-meteo" | "unavailable"; temperatureC: number | null; isRainy: boolean }; expiresAtMs: number }>();
 
 type DoMap = Record<string, DurableObjectNamespaceLike | undefined>;
 type AppVars = { requestId: string; doExports: DoMap };
@@ -107,17 +113,42 @@ async function enforceRateLimit(
   c: AppCtx,
   opts: { bucketKey: string; limit: number; windowSeconds: number; message?: string },
 ): Promise<Response | null> {
+  const requestId = c.get("requestId");
   const rlNs = getDoNs(c, "RateLimitDO", c.env.RATE_LIMIT_DO);
   const shardName = `rl:${opts.bucketKey.split(":")[0] ?? "default"}:${opts.bucketKey.slice(-1)}`;
-  const stub = rlNs.getByName(shardName);
-  const res = await stub.fetch("https://rl.internal/check", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key: opts.bucketKey, limit: opts.limit, windowSeconds: opts.windowSeconds }),
-  });
-  const data = (await res.json()) as { allowed: boolean; remaining: number; retryAfterSeconds: number };
-  if (!data.allowed) {
-    const requestId = c.get("requestId");
+  const body = JSON.stringify({ key: opts.bucketKey, limit: opts.limit, windowSeconds: opts.windowSeconds });
+  let data: { allowed: boolean; remaining: number; retryAfterSeconds: number } | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const stub = rlNs.getByName(shardName);
+      const res = await stub.fetch("https://rl.internal/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+      if (!res.ok) throw new Error(`RL_HTTP_${res.status}`);
+      data = (await res.json()) as { allowed: boolean; remaining: number; retryAfterSeconds: number };
+      break;
+    } catch {
+      if (attempt === 1) {
+        return c.json(
+          {
+            error: {
+              ...createErrorPayload(
+                "INTERNAL_ERROR",
+                "Rate limiter is temporarily busy. Please retry in a few seconds.",
+                "Wait 2s and retry.",
+              ),
+              requestId,
+            },
+          },
+          503,
+          { "Retry-After": "2", "X-Request-Id": requestId },
+        );
+      }
+    }
+  }
+  if (data && !data.allowed) {
     return c.json(
       {
         error: {
@@ -225,6 +256,27 @@ app.use("*", async (c, next) => {
     return new Response(null, { status: 204, headers: h });
   }
 
+  // Zero-cost in-isolate burst guard (protects D1 & DO quotas before hitting storage)
+  if (c.req.path !== "/health") {
+    const burst = softBurst.check(clientIp(c));
+    if (!burst.allowed) {
+      return c.json(
+        {
+          error: {
+            ...createErrorPayload(
+              "RATE_LIMITED",
+              "Too many requests from this IP. Please slow down.",
+              `Wait ${burst.retryAfterSeconds}s and retry.`,
+            ),
+            requestId,
+          },
+        },
+        429,
+        { ...SECURITY_HEADERS, "Retry-After": String(burst.retryAfterSeconds), "X-Request-Id": requestId },
+      );
+    }
+  }
+
   // Body size check on Content-Length early before parsing
   const cl = Number(c.req.header("content-length") ?? "0");
   const limit = c.req.path === "/mcp" ? MAX_MCP_BYTES : MAX_JSON_BYTES;
@@ -282,6 +334,20 @@ app.onError((err, c) => {
   );
 });
 
+app.notFound((c) => {
+  const requestId = c.get("requestId") ?? crypto.randomUUID();
+  return c.json(
+    {
+      error: {
+        ...createErrorPayload("NOT_FOUND", `Route ${c.req.method} ${c.req.path} not found.`, "Check the endpoint path."),
+        requestId,
+      },
+    },
+    404,
+    { ...SECURITY_HEADERS, "X-Request-Id": requestId },
+  );
+});
+
 // Pure liveness check: zero DB, zero AI, zero DO!
 app.get("/health", (c) =>
   c.json({ status: "ok", runtime: "cloudflare-workers", time: new Date().toISOString() }),
@@ -308,13 +374,25 @@ app.get("/health/deep", async (c) => {
 });
 
 app.get("/ready", async (c) => {
-  const row = await d1ReadWithRetry(() =>
-    c.env.DB.prepare("SELECT COUNT(*) AS restaurants FROM restaurants").first<{ restaurants: number }>(),
-  );
+  const limited = await enforceRateLimit(c, {
+    bucketKey: `ready:${clientIp(c)}`,
+    limit: 30,
+    windowSeconds: 60,
+  });
+  if (limited) return limited;
+  const nowMs = Date.now();
+  let restaurants = readyCache && readyCache.expiresAtMs > nowMs ? readyCache.count : null;
+  if (restaurants === null) {
+    const row = await d1ReadWithRetry(() =>
+      c.env.DB.prepare("SELECT COUNT(*) AS restaurants FROM restaurants").first<{ restaurants: number }>(),
+    );
+    restaurants = Number(row?.restaurants ?? 0);
+    readyCache = { count: restaurants, expiresAtMs: nowMs + READY_CACHE_MS };
+  }
   return c.json({
     status: "ready",
     runtime: "cloudflare-workers-do-d1",
-    restaurants: Number(row?.restaurants ?? 0),
+    restaurants,
     llmConfigured: Boolean(c.env.AI || c.env.GEMINI_API_KEY?.trim()),
     geminiFallbackConfigured: Boolean(c.env.GEMINI_API_KEY?.trim()),
     features: {
@@ -379,8 +457,18 @@ app.post("/api/auth/login", async (c) => {
   });
   if (limited) return limited;
   const raw = (await readJsonLimited(c)) as { email?: string };
-  const authNs = getDoNs(c, "AuthDO", c.env.AUTH_DO);
   const key = String(raw?.email ?? clientIp(c)).trim().toLowerCase().slice(0, 80);
+  if (raw?.email) {
+    const emailHash = (await sha256Hex(key)).slice(0, 16);
+    const acctLimit = await enforceRateLimit(c, {
+      bucketKey: `login_acct:${emailHash}`,
+      limit: 15,
+      windowSeconds: 300,
+      message: "Too many login attempts for this account. Please wait a few minutes.",
+    });
+    if (acctLimit) return acctLimit;
+  }
+  const authNs = getDoNs(c, "AuthDO", c.env.AUTH_DO);
   const doRes = await authNs.getByName(`auth:${key}`).fetch("https://auth.internal/login", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Request-Id": c.get("requestId") },
@@ -416,6 +504,8 @@ app.get("/api/profile", async (c) => {
 
 app.patch("/api/profile", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `profile:${auth.user.id}`, limit: 30, windowSeconds: 60 });
+  if (limited) return limited;
   const patch = UpdateProfileRequestSchema.parse(await readJsonLimited(c));
   const nextCity = patch.city ?? auth.user.city;
   const centroid = CITY_CENTROIDS[nextCity];
@@ -469,12 +559,16 @@ app.get("/api/tokens", async (c) => {
 
 app.post("/api/tokens", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `tok:${auth.user.id}`, limit: 30, windowSeconds: 60 });
+  if (limited) return limited;
   const input = CreateMcpTokenRequestSchema.parse(await readJsonLimited(c));
   return c.json(await createMcpToken(c.env.DB, auth.user.id, input.label, input.expiresInDays, getNow(c.env)), 201);
 });
 
 app.delete("/api/tokens/:id", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `tok:${auth.user.id}`, limit: 30, windowSeconds: 60 });
+  if (limited) return limited;
   const res = await c.env.DB.prepare(
     "UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
   ).bind(getNow(c.env).toISOString(), c.req.param("id"), auth.user.id).run();
@@ -523,23 +617,36 @@ app.get("/api/restaurants/:id/menu", async (c) => {
 app.get("/api/cart", async (c) => c.json(await viewCart(c.env.DB, (await requireAuth(c, false)).user, getNow(c.env))));
 app.post("/api/cart/items", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `cart:${auth.user.id}`, limit: 120, windowSeconds: 60 });
+  if (limited) return limited;
   return c.json(await addToCart(c.env.DB, auth.user, AddToCartInputSchema.parse(await readJsonLimited(c)), getNow(c.env)));
 });
 app.patch("/api/cart/items/:dishId", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `cart:${auth.user.id}`, limit: 120, windowSeconds: 60 });
+  if (limited) return limited;
   const body = z.object({ quantity: z.number().int().min(0).max(50) }).parse(await readJsonLimited(c));
   return c.json(await updateCartItem(c.env.DB, auth.user, UpdateCartItemInputSchema.parse({ dishId: c.req.param("dishId"), quantity: body.quantity }), getNow(c.env)));
 });
-app.delete("/api/cart", async (c) => c.json(await clearCart(c.env.DB, (await requireAuth(c, true)).user, getNow(c.env))));
+app.delete("/api/cart", async (c) => {
+  const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `cart:${auth.user.id}`, limit: 120, windowSeconds: 60 });
+  if (limited) return limited;
+  return c.json(await clearCart(c.env.DB, auth.user, getNow(c.env)));
+});
 
 // Orders & SSE
 app.post("/api/orders/preview", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `ord:${auth.user.id}`, limit: 60, windowSeconds: 60 });
+  if (limited) return limited;
   return c.json(await previewOrder(c.env.DB, auth.user, PreviewOrderInputSchema.parse(await readJsonLimited(c)), getNow(c.env)));
 });
 
 app.post("/api/orders", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `ord:${auth.user.id}`, limit: 60, windowSeconds: 60 });
+  if (limited) return limited;
   const res = await placeOrder(c.env.DB, auth.user, PlaceOrderInputSchema.parse(await readJsonLimited(c)), getNow(c.env), getSpeed(c.env));
   return c.json(res, res.idempotentReplay ? 200 : 201);
 });
@@ -564,17 +671,23 @@ app.get("/api/orders", async (c) => {
 app.get("/api/orders/:id", async (c) => c.json(await trackOrder(c.env.DB, (await requireAuth(c, false)).user, c.req.param("id"), getNow(c.env))));
 app.post("/api/orders/:id/cancel", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `ord:${auth.user.id}`, limit: 60, windowSeconds: 60 });
+  if (limited) return limited;
   const body = CancelOrderInputSchema.omit({ orderId: true }).parse(await readJsonLimited(c));
   return c.json(await cancelOrder(c.env.DB, auth.user, c.req.param("id"), body.reason, getNow(c.env)));
 });
 app.post("/api/orders/:id/demo-delay", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `ord:${auth.user.id}`, limit: 30, windowSeconds: 60 });
+  if (limited) return limited;
   const body = z.object({ delayMinutes: z.number().int().min(1).max(120).default(20) }).parse(await readJsonLimited(c));
   return c.json(await delayOrder(c.env.DB, auth.user, c.req.param("id"), body.delayMinutes, getNow(c.env)));
 });
 
 app.get("/api/orders/:id/events", async (c) => {
   const auth = await requireAuth(c, false);
+  const limited = await enforceRateLimit(c, { bucketKey: `osse:${auth.user.id}`, limit: 30, windowSeconds: 60 });
+  if (limited) return limited;
   const orderId = c.req.param("id");
   const lastId = Number(c.req.header("last-event-id") ?? "0") || 0;
   const order = await trackOrder(c.env.DB, auth.user, orderId, getNow(c.env));
@@ -611,6 +724,13 @@ app.get("/api/preferences/usuals", async (c) => {
 
 app.post("/api/solver", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, {
+    bucketKey: `solver:${auth.user.id}`,
+    limit: 20,
+    windowSeconds: 60,
+    message: "Too many Meal Solver runs. Please wait a moment.",
+  });
+  if (limited) return limited;
   const body = z.object({
     maxBudgetRupees: z.number().finite().positive().nullable().optional(),
     maxEtaMinutes: z.number().int().min(10).max(180).nullable().optional(),
@@ -660,22 +780,31 @@ app.get("/api/dishes/:dishId/why-not", async (c) => {
 
 app.get("/api/suggestions", async (c) => {
   const auth = await requireAuth(c, false);
+  const limited = await enforceRateLimit(c, { bucketKey: `sugg:${auth.user.id}`, limit: 30, windowSeconds: 60 });
+  if (limited) return limited;
   const now = getNow(c.env);
   const hour = Math.floor(getMinutesInIST(now) / 60);
   const timeOfDay = hour >= 6 && hour < 11 ? "breakfast" : hour >= 11 && hour < 16 ? "lunch" : hour >= 16 && hour < 19 ? "snack" : hour >= 19 && hour < 23 ? "dinner" : "late_night";
+  const cityKey = auth.user.city;
+  const cachedWeather = weatherCache.get(cityKey);
   let weather = { source: "unavailable" as "open-meteo" | "unavailable", temperatureC: null as number | null, isRainy: false };
-  try {
-    const pt = CITY_CENTROIDS[auth.user.city as City];
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pt.lat}&longitude=${pt.lng}&current=temperature_2m,precipitation,rain`, { signal: AbortSignal.timeout(2500) });
-    if (r.ok) {
-      const d = (await r.json()) as { current?: { temperature_2m?: number; precipitation?: number; rain?: number } };
-      weather = {
-        source: "open-meteo",
-        temperatureC: typeof d.current?.temperature_2m === "number" ? Number(d.current.temperature_2m.toFixed(1)) : null,
-        isRainy: (d.current?.rain ?? 0) + (d.current?.precipitation ?? 0) > 0,
-      };
-    }
-  } catch { /* fail silently */ }
+  if (cachedWeather && cachedWeather.expiresAtMs > Date.now()) {
+    weather = cachedWeather.value;
+  } else {
+    try {
+      const pt = CITY_CENTROIDS[auth.user.city as City];
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pt.lat}&longitude=${pt.lng}&current=temperature_2m,precipitation,rain`, { signal: AbortSignal.timeout(2500) });
+      if (r.ok) {
+        const d = (await r.json()) as { current?: { temperature_2m?: number; precipitation?: number; rain?: number } };
+        weather = {
+          source: "open-meteo",
+          temperatureC: typeof d.current?.temperature_2m === "number" ? Number(d.current.temperature_2m.toFixed(1)) : null,
+          isRainy: (d.current?.rain ?? 0) + (d.current?.precipitation ?? 0) > 0,
+        };
+        weatherCache.set(cityKey, { value: weather, expiresAtMs: Date.now() + WEATHER_CACHE_MS });
+      }
+    } catch { /* fail silently */ }
+  }
   const suggestions = [
     ...(weather.isRainy ? [{ label: "Rainy-day spicy comfort", prompt: "Something warm and spicy under ₹300", reason: "Rainy weather" }] : []),
     { label: "Spicy under ₹300", prompt: "Order something spicy under ₹300 in 30 minutes", reason: `${timeOfDay} pick` },
@@ -721,7 +850,7 @@ async function loadGroupView(db: D1Database, token: string, now: Date) {
     expiresAt: g.expires_at,
     placedOrderId: g.placed_order_id,
     restaurant: rest ? { id: rest.id, name: rest.name, cuisine: rest.cuisine, isOpenNow: isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now) } : null,
-    participants: participants.map((p) => ({ id: p.id, name: p.name, diet: p.diet, allergens: JSON.parse(p.allergens_json), spendingCapPaise: p.spending_cap_paise, isHost: p.is_host === 1 })),
+    participants: participants.map((p) => ({ id: p.id, name: p.name, diet: p.diet, allergens: safeJsonParse<string[]>(p.allergens_json, []), spendingCapPaise: p.spending_cap_paise, isHost: p.is_host === 1 })),
     items: items.map((i) => ({ id: i.id, participantId: i.participant_id, dishId: i.dish_id, dishName: i.dish_name, quantity: i.quantity, unitPricePaise: i.price_paise, lineTotalPaise: i.price_paise * i.quantity, vegType: i.veg_type, jainFriendly: i.jain_friendly === 1 })),
     split,
     disclaimer: ALLERGEN_SAFETY_DISCLAIMER,
@@ -730,6 +859,8 @@ async function loadGroupView(db: D1Database, token: string, now: Date) {
 
 app.post("/api/groups", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `grp_new:${auth.user.id}`, limit: 20, windowSeconds: 60 });
+  if (limited) return limited;
   const body = z.object({ title: z.string().max(80).optional(), expiresInMinutes: z.number().int().min(5).max(240).default(120) }).parse(await readJsonLimited(c));
   const now = getNow(c.env);
   await purgeExpiredGroups(c.env.DB, now);
@@ -746,9 +877,17 @@ app.post("/api/groups", async (c) => {
   return c.json({ shareToken: rawToken, groupId, hostParticipantId: hostPid, expiresAt }, 201);
 });
 
-app.get("/api/groups/:token", async (c) => c.json(await loadGroupView(c.env.DB, c.req.param("token"), getNow(c.env))));
+app.get("/api/groups/:token", async (c) => {
+  const limited = await enforceRateLimit(c, { bucketKey: `grp:${clientIp(c)}`, limit: 60, windowSeconds: 60 });
+  if (limited) return limited;
+  return c.json(await loadGroupView(c.env.DB, c.req.param("token"), getNow(c.env)));
+});
 app.post("/api/groups/:token/participants", async (c) => {
+  const limited = await enforceRateLimit(c, { bucketKey: `grp:${clientIp(c)}`, limit: 60, windowSeconds: 60 });
+  if (limited) return limited;
   const g = await resolveGroup(c.env.DB, c.req.param("token"), getNow(c.env));
+  const pCount = await d1ReadWithRetry(() => c.env.DB.prepare("SELECT COUNT(*) AS n FROM group_participants WHERE group_id = ?").bind(g.id).first<{ n: number }>());
+  if (Number(pCount?.n ?? 0) >= 20) throw new TwiggyDomainError("VALIDATION_ERROR", "Group participant limit (20) reached.", "Create a new group order.");
   const body = z.object({ name: z.string().min(1).max(60), diet: DietSchema, allergens: z.array(z.string().max(40)).max(20).default([]), spendingCapRupees: z.number().finite().positive().nullable().optional() }).parse(await readJsonLimited(c));
   const pid = crypto.randomUUID();
   await c.env.DB.prepare("INSERT INTO group_participants (id, group_id, name, diet, allergens_json, spending_cap_paise, is_host, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)")
@@ -757,9 +896,13 @@ app.post("/api/groups/:token/participants", async (c) => {
 });
 
 app.post("/api/groups/:token/items", async (c) => {
+  const limited = await enforceRateLimit(c, { bucketKey: `grp:${clientIp(c)}`, limit: 60, windowSeconds: 60 });
+  if (limited) return limited;
   const now = getNow(c.env);
   const token = c.req.param("token");
   const g = await resolveGroup(c.env.DB, token, now);
+  const iCount = await d1ReadWithRetry(() => c.env.DB.prepare("SELECT COUNT(*) AS n FROM group_items WHERE group_id = ?").bind(g.id).first<{ n: number }>());
+  if (Number(iCount?.n ?? 0) >= 60) throw new TwiggyDomainError("VALIDATION_ERROR", "Group item limit (60 lines) reached.", "Remove unused items or place the order.");
   const body = z.object({ participantId: z.string().min(1), dishId: z.string().min(1), quantity: z.number().int().min(1).max(20).default(1) }).parse(await readJsonLimited(c));
   const p = await c.env.DB.prepare("SELECT * FROM group_participants WHERE id = ? AND group_id = ?").bind(body.participantId, g.id).first<{ id: string; name: string; diet: Diet; allergens_json: string }>();
   if (!p) throw new TwiggyDomainError("NOT_FOUND", "Participant not found.", "Join the group first.");
@@ -769,7 +912,7 @@ app.post("/api/groups/:token/items", async (c) => {
   if (!rest || !isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now)) throw new TwiggyDomainError("RESTAURANT_CLOSED", "Restaurant closed.", "Pick an open one.");
   if (g.restaurant_id && g.restaurant_id !== rest.id) throw new TwiggyDomainError("CART_RESTAURANT_CONFLICT", `Group locked to ${g.restaurant_id}.`, "Pick from same restaurant.");
   const dish = mapDishForGuard(dRow);
-  const check = checkDish({ diet: p.diet, allergens: JSON.parse(p.allergens_json) }, dish);
+  const check = checkDish({ diet: p.diet, allergens: safeJsonParse<string[]>(p.allergens_json, []) }, dish);
   if (!check.allowed && check.code) throw new TwiggyDomainError(check.code, `${dish.name} blocked for ${p.name}: ${check.blockingReasons.join(" ")}`, "Pick a safe dish for this guest.");
   const stmts = [
     c.env.DB.prepare("INSERT INTO group_items (id, group_id, participant_id, dish_id, quantity, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), g.id, p.id, dish.id, body.quantity, now.toISOString()),
@@ -780,6 +923,8 @@ app.post("/api/groups/:token/items", async (c) => {
 });
 
 app.post("/api/groups/:token/feed-all", async (c) => {
+  const limited = await enforceRateLimit(c, { bucketKey: `grp_feed:${clientIp(c)}`, limit: 15, windowSeconds: 60 });
+  if (limited) return limited;
   const now = getNow(c.env);
   const g = await resolveGroup(c.env.DB, c.req.param("token"), now);
   const { results: participants } = await d1ReadWithRetry(() => c.env.DB.prepare("SELECT * FROM group_participants WHERE group_id = ?").bind(g.id).all<{ id: string; name: string; diet: Diet; allergens_json: string; spending_cap_paise: number | null }>());
@@ -793,7 +938,7 @@ app.post("/api/groups/:token/feed-all", async (c) => {
   }
   const body = z.object({ maxTotalRupees: z.number().finite().positive().optional() }).parse(await readJsonLimited(c));
   return c.json(solveGroupMeal({
-    diners: participants.map((p) => ({ id: p.id, label: p.name, diet: p.diet, allergens: JSON.parse(p.allergens_json), spendingCapPaise: p.spending_cap_paise })),
+    diners: participants.map((p) => ({ id: p.id, label: p.name, diet: p.diet, allergens: safeJsonParse<string[]>(p.allergens_json, []), spendingCapPaise: p.spending_cap_paise })),
     restaurants: restRows.map((r) => ({ id: r.id, name: r.name, city: r.city, cuisine: r.cuisine, lat: r.lat, lng: r.lng, rating: r.rating, openHours: r.open_hours, isOpen: r.is_open === 1 })),
     dishesByRestaurant: byRest,
     userLocation: CITY_CENTROIDS[g.city] ?? { lat: 12.97, lng: 77.59 },
@@ -805,6 +950,8 @@ app.post("/api/groups/:token/feed-all", async (c) => {
 
 app.post("/api/groups/:token/place", async (c) => {
   const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `ord:${auth.user.id}`, limit: 60, windowSeconds: 60 });
+  if (limited) return limited;
   const now = getNow(c.env);
   const g = await resolveGroup(c.env.DB, c.req.param("token"), now);
   if (g.host_user_id !== auth.user.id) throw new TwiggyDomainError("FORBIDDEN", "Only the host can place the group order.", "Ask the host.");
@@ -854,6 +1001,8 @@ app.post("/api/groups/:token/place", async (c) => {
 });
 
 app.get("/api/groups/:token/events", async (c) => {
+  const limited = await enforceRateLimit(c, { bucketKey: `grp:${clientIp(c)}`, limit: 60, windowSeconds: 60 });
+  if (limited) return limited;
   await loadGroupView(c.env.DB, c.req.param("token"), getNow(c.env));
   return new Response('retry: 4000\nevent: group_update\ndata: {"type":"sync"}\n\n', {
     headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
@@ -885,7 +1034,7 @@ app.get("/api/conversations/:id", async (c) => {
       id: conv.id,
       title: conv.title,
       fsmState: conv.fsm_state,
-      constraints: JSON.parse(String(conv.constraints_json ?? "{}")),
+      constraints: safeJsonParse<Record<string, unknown>>(String(conv.constraints_json ?? "{}"), {}),
       hasPendingConfirmation: Boolean(conv.pending_confirmation_id),
       awaitingHighValue: conv.pending_needs_high_value === 1,
     },
@@ -893,7 +1042,7 @@ app.get("/api/conversations/:id", async (c) => {
       id: m.id,
       role: m.role,
       content: m.content,
-      toolTrace: JSON.parse(m.toolTraceJson || "[]"),
+      toolTrace: safeJsonParse<unknown[]>(m.toolTraceJson, []),
       fsmState: m.fsmState,
       createdAt: m.createdAt,
     })),
@@ -983,8 +1132,12 @@ export default {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   fetch: (req: Request, env: Env, ctx: any) => app.fetch(req, env, ctx),
   async scheduled(_event: unknown, env: Env) {
-    const now = getNow(env);
-    const report = await cleanupExpiredData(env.DB, now);
-    console.log(JSON.stringify({ level: "info", msg: "daily_cleanup_complete", ...report }));
+    try {
+      const now = getNow(env);
+      const report = await cleanupExpiredData(env.DB, now);
+      console.log(JSON.stringify({ level: "info", msg: "daily_cleanup_complete", ...report }));
+    } catch (err) {
+      console.error(JSON.stringify({ level: "error", msg: "daily_cleanup_failed", err: err instanceof Error ? err.message : String(err) }));
+    }
   },
 };

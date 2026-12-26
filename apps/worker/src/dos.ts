@@ -40,6 +40,7 @@ import {
   type SafeUser,
 } from "./db.js";
 import { createWorkerMcpHandler } from "./mcp.js";
+import { safeJsonParse } from "./guards.js";
 
 export interface WorkerEnv {
   DB: D1Database;
@@ -202,13 +203,16 @@ export class McpDO extends DurableObject<WorkerEnv> {
  * per-user daily AI turn caps, and /health/deep once-per-day gate.
  */
 export class RateLimitDO extends DurableObject<WorkerEnv> {
+  private writesSincePrune = 0;
+
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
-        CREATE TABLE IF NOT EXISTS buckets (
+        CREATE TABLE IF NOT EXISTS buckets_v2 (
           key TEXT PRIMARY KEY,
           window_start INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
           count INTEGER NOT NULL
         )
       `);
@@ -216,47 +220,61 @@ export class RateLimitDO extends DurableObject<WorkerEnv> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const body = (await request.json()) as {
-      key: string;
-      limit: number;
-      windowSeconds: number;
-    };
+    let body: { key?: string; limit?: number; windowSeconds?: number };
+    try {
+      body = (await request.json()) as { key?: string; limit?: number; windowSeconds?: number };
+    } catch {
+      return Response.json({ allowed: false, remaining: 0, retryAfterSeconds: 5 }, { status: 400 });
+    }
+    const key = String(body.key ?? "").slice(0, 160);
+    const limit = Math.max(1, Number(body.limit ?? 60) || 60);
+    const windowSec = Math.max(1, Number(body.windowSeconds ?? 60) || 60);
+    if (!key) {
+      return Response.json({ allowed: false, remaining: 0, retryAfterSeconds: 5 }, { status: 400 });
+    }
     const nowSec = Math.floor(Date.now() / 1000);
-    const windowMs = Math.max(1, body.windowSeconds);
+
+    // Opportunistically prune expired buckets so SQLite storage stays bounded indefinitely
+    this.writesSincePrune += 1;
+    if (this.writesSincePrune >= 25) {
+      this.writesSincePrune = 0;
+      this.ctx.storage.sql.exec("DELETE FROM buckets_v2 WHERE expires_at <= ?", nowSec);
+    }
+
     const row = this.ctx.storage.sql
       .exec<{ window_start: number; count: number }>(
-        "SELECT window_start, count FROM buckets WHERE key = ?",
-        body.key,
+        "SELECT window_start, count FROM buckets_v2 WHERE key = ?",
+        key,
       )
       .toArray()[0];
 
-    // Opportunistically prune old rows occasionally (<= 1 row write)
-    if (!row || nowSec - row.window_start >= windowMs) {
+    if (!row || nowSec - row.window_start >= windowSec) {
       this.ctx.storage.sql.exec(
-        "INSERT INTO buckets (key, window_start, count) VALUES (?, ?, 1) ON CONFLICT(key) DO UPDATE SET window_start = excluded.window_start, count = 1",
-        body.key,
+        "INSERT INTO buckets_v2 (key, window_start, expires_at, count) VALUES (?, ?, ?, 1) ON CONFLICT(key) DO UPDATE SET window_start = excluded.window_start, expires_at = excluded.expires_at, count = 1",
+        key,
         nowSec,
+        nowSec + windowSec,
       );
       return Response.json({
         allowed: true,
-        remaining: Math.max(0, body.limit - 1),
-        retryAfterSeconds: windowMs,
+        remaining: Math.max(0, limit - 1),
+        retryAfterSeconds: windowSec,
       });
     }
 
-    const retryAfterSeconds = Math.max(1, windowMs - (nowSec - row.window_start));
-    if (row.count >= body.limit) {
+    const retryAfterSeconds = Math.max(1, windowSec - (nowSec - row.window_start));
+    if (row.count >= limit) {
       return Response.json({ allowed: false, remaining: 0, retryAfterSeconds });
     }
     const next = row.count + 1;
     this.ctx.storage.sql.exec(
-      "UPDATE buckets SET count = ? WHERE key = ?",
+      "UPDATE buckets_v2 SET count = ? WHERE key = ?",
       next,
-      body.key,
+      key,
     );
     return Response.json({
       allowed: true,
-      remaining: Math.max(0, body.limit - next),
+      remaining: Math.max(0, limit - next),
       retryAfterSeconds,
     });
   }
@@ -308,6 +326,7 @@ interface ConversationRow {
 export class ChatDO extends DurableObject<WorkerEnv> {
   private mcpHandler: ReturnType<typeof createWorkerMcpHandler> | null = null;
   private cachedSpeed = -1;
+  private inFlightUntilMs = 0;
 
   private getMcpHandler() {
     const speed = getSpeed(this.env);
@@ -323,6 +342,33 @@ export class ChatDO extends DurableObject<WorkerEnv> {
 
   async fetch(request: Request): Promise<Response> {
     const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
+    const nowMs = Date.now();
+    if (this.inFlightUntilMs > nowMs) {
+      return Response.json(
+        {
+          error: {
+            ...createErrorPayload(
+              "RATE_LIMITED",
+              "A reply is already in progress for this conversation. Please wait a moment.",
+              "Wait 3s and send your next message.",
+            ),
+            requestId,
+          },
+        },
+        { status: 429, headers: { "Retry-After": "3", "X-Request-Id": requestId } },
+      );
+    }
+    this.inFlightUntilMs = nowMs + 65_000;
+    try {
+      return await this.handleTurn(request, requestId);
+    } catch (err) {
+      return doErrorResponse(err, requestId);
+    } finally {
+      this.inFlightUntilMs = 0;
+    }
+  }
+
+  private async handleTurn(request: Request, requestId: string): Promise<Response> {
     const now = getNow(this.env);
     const body = (await request.json()) as {
       origin: string;
@@ -362,7 +408,7 @@ export class ChatDO extends DurableObject<WorkerEnv> {
         }
       : createInitialGateState();
 
-    const prevConstraints = conv ? (JSON.parse(conv.constraints_json || "{}") as Partial<ConversationConstraints>) : {};
+    const prevConstraints = conv ? safeJsonParse<Partial<ConversationConstraints>>(conv.constraints_json, {}) : {};
     const constraints = extractConstraints(prevConstraints, text);
 
     if (!conv) {

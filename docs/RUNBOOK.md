@@ -11,9 +11,9 @@
 - Previous working versions (before DO migration):
   - `twiggy-genie-api`: `460b9a78-975b-4dc9-b0bc-82874eb45db4`
   - `twiggy-genie-web`: `fa4af47b-1eef-4cd7-9b5a-025b27e3be0e`
-- Current deployed versions (SQLite Durable Objects + daily Cron + security headers):
-  - `twiggy-genie-api`: `149a4a62-533f-4c02-b633-56c945164c9b`
-  - `twiggy-genie-web`: `84a15d37-144e-4a95-95cf-32a7dd29aa30`
+- Current deployed versions (SQLite DOs + full-surface rate limits + crash guards):
+  - `twiggy-genie-api`: `9c9874aa-d1be-43b0-bb1b-3d860e4b6b34`
+  - `twiggy-genie-web`: `6762eec6-5999-4193-80fc-155e3b2a78ab`
 
 ## Verified Free-Plan Limits (Cloudflare Official Docs, Dec 2026)
 
@@ -36,9 +36,28 @@ Optional AI fallback secret on `twiggy-genie-api`:
 
 ## Health Endpoints
 
-- **`GET /health`:** Zero DB, zero AI, zero DO. Use for routine liveness checks.
+- **`GET /health`:** Zero DB, zero AI, zero DO, skips burst limiter. Use for routine liveness checks.
 - **`GET /health/deep`:** Queries D1 (`SELECT COUNT(*) FROM restaurants`), strictly rate-limited to **1 request per 24 hours globally** (`429 + Retry-After`).
-- **`GET /ready`:** Reports restaurant count, AI configuration status, and feature flags (use sparingly, not on high-frequency polling).
+- **`GET /ready`:** Cached `60 s` in isolate memory and rate-limited to `30/min/IP` via `RateLimitDO`.
+
+## Rate Limits & Crash Guards (All Return JSON + `Retry-After` + `requestId`)
+
+| Layer / Route | Limit | Purpose |
+| --- | --- | --- |
+| In-isolate soft burst guard (all routes except `/health`) | `600 req/min/IP` (map capped at `5,000` keys) | Drops floods in `< 0.1 ms` before touching D1/DOs, bounded memory |
+| `POST /api/eval/token` | `120 / min / IP` | High enough for automated eval suites, blocks floods |
+| `POST /api/auth/signup` | `60 / min / IP` | Supports 30-signup bursts while stopping account spam |
+| `POST /api/auth/login` | `40 / min / IP` + `15 / 5 min / email hash` | Blocks credential stuffing and per-account brute force |
+| `POST /api/chat` | `100 / min / user` + `40 / day / user` + per-conversation lock (`429`) | Protects Workers AI free quota and prevents interleaved FSM writes |
+| `ALL /mcp` | `600 / min / IP` | High enough for multi-step MCP clients, stops abuse |
+| `POST /api/solver` | `20 / min / user` | Protects heavy D1 read + combinatorial solver |
+| `POST /api/groups` | `20 / min / user` | Prevents group-order spam |
+| `/api/groups/:token*` | `60 / min / IP` (`feed-all`: `15 / min / IP`; max `20` guests, `60` items) | Protects unauthenticated share-link endpoints |
+| `POST /api/orders*` / `PATCH /api/profile` / `/api/tokens` / `/api/cart*` | `60 / min` (`demo-delay`/`profile`/`tokens`/`suggestions`/`events`: `30 / min`; `cart`: `120 / min`) | Stops write thrashing and Open-Meteo hammering (`10 min` city cache) |
+| `RateLimitDO` SQLite pruning | Auto-prunes expired `buckets_v2` rows every 25 inserts | Keeps DO SQLite storage bounded over 3+ months |
+| Extra safety nets | JSON `404` handler, `413` body caps (`32 KB`/`64 KB`), `safeJsonParse`, `try/catch` in `ChatDO`/`scheduled()`/`web` worker, `503 + Retry-After: 2` if `RateLimitDO` fails | Eliminates uncaught crashes and HTML error pages |
+
+*(If you ever attach a custom domain zone on Cloudflare Free Plan, you can also enable Cloudflare's 1 free WAF Rate Limiting rule at the edge for extra volumetric protection.)*
 
 ## Daily Automated Cleanup (`0 3 * * *` UTC)
 

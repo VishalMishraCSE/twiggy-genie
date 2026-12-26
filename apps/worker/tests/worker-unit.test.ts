@@ -13,6 +13,7 @@ import {
   verifyPassword,
 } from "../src/crypto.js";
 import { d1ReadWithRetry } from "../src/db.js";
+import { createSoftBurstLimiter, safeJsonParse } from "../src/guards.js";
 
 describe("apps/worker crypto (100k PBKDF2 + legacy rehash)", () => {
   it("hashes new passwords at 100,000 iterations and flags weaker hashes for rehash", async () => {
@@ -180,5 +181,29 @@ describe("d1ReadWithRetry (transient DB error retry)", () => {
       }),
     ).rejects.toThrow(/UNIQUE/);
     expect(permTries).toBe(1);
+  });
+});
+
+describe("crash-prevention guards (safeJsonParse & bounded soft burst limiter)", () => {
+  it("parses valid JSON and safely returns fallback on corrupt DB payloads", () => {
+    expect(safeJsonParse<{ a: number }>('{"a":1}', { a: 0 })).toEqual({ a: 1 });
+    expect(safeJsonParse<string[]>("{corrupt", [])).toEqual([]);
+    expect(safeJsonParse<string[]>(null, ["safe"])).toEqual(["safe"]);
+  });
+
+  it("enforces burst limits with retryAfter and strictly caps memory under key-flood attacks", () => {
+    const lim = createSoftBurstLimiter({ limit: 2, windowMs: 10_000, maxEntries: 3 });
+    expect(lim.check("ip1", 0).allowed).toBe(true);
+    expect(lim.check("ip1", 1000).allowed).toBe(true);
+    const blocked = lim.check("ip1", 2000);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSeconds).toBe(8);
+    // Reset after window elapses
+    expect(lim.check("ip1", 10_001).allowed).toBe(true);
+    // Key flood cannot grow memory past maxEntries
+    for (let i = 0; i < 50; i += 1) {
+      lim.check(`flood-${i}`, 11_000);
+    }
+    expect(lim.size()).toBe(3);
   });
 });

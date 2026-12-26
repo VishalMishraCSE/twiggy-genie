@@ -91,25 +91,39 @@ export default {
       }
     }
 
+    const safeAssetFetch = async (targetReq: Request): Promise<Response> => {
+      try {
+        return withSecurityHeaders(await env.ASSETS.fetch(targetReq), requestId);
+      } catch {
+        return withSecurityHeaders(
+          new Response("Service temporarily unavailable. Please retry in a few seconds.", {
+            status: 503,
+            headers: { "Content-Type": "text/plain; charset=utf-8", "Retry-After": "3" },
+          }),
+          requestId,
+        );
+      }
+    };
+
     const parts = url.pathname.split("/").filter(Boolean);
 
     if (parts[0] === "orders" && parts.length === 2 && parts[1] !== "view" && !parts[1]!.includes(".")) {
       const target = new URL("/orders/view/index.html", url.origin);
-      return withSecurityHeaders(await env.ASSETS.fetch(new Request(target.toString(), request)), requestId);
+      return safeAssetFetch(new Request(target.toString(), request));
     }
     if (parts[0] === "group" && parts.length === 2 && parts[1] !== "view" && !parts[1]!.includes(".")) {
       const target = new URL("/group/view/index.html", url.origin);
-      return withSecurityHeaders(await env.ASSETS.fetch(new Request(target.toString(), request)), requestId);
+      return safeAssetFetch(new Request(target.toString(), request));
     }
 
     const rscRewrite = rewriteNextRscPath(url.pathname);
     if (rscRewrite) {
-      const direct = await env.ASSETS.fetch(request);
-      if (direct.status !== 404) return withSecurityHeaders(direct, requestId);
+      const direct = await safeAssetFetch(request);
+      if (direct.status !== 404) return direct;
       const target = new URL(`${rscRewrite}${url.search}`, url.origin);
-      return withSecurityHeaders(await env.ASSETS.fetch(new Request(target.toString(), request)), requestId);
+      return safeAssetFetch(new Request(target.toString(), request));
     }
 
-    return withSecurityHeaders(await env.ASSETS.fetch(request), requestId);
+    return safeAssetFetch(request);
   },
 };
