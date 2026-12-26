@@ -315,6 +315,49 @@ export async function createEvalUserToken(
   return { token: minted.token };
 }
 
+type MappedDish = ReturnType<typeof mapDishForGuard>;
+
+const CATALOG_TTL_MS = 5 * 60_000;
+let catalogCache: {
+  expiresAt: number;
+  restaurants: RestaurantRow[];
+  restaurantById: Map<string, RestaurantRow>;
+  restaurantsByCity: Map<string, RestaurantRow[]>;
+  dishesByRestaurant: Map<string, MappedDish[]>;
+} | null = null;
+
+async function getCatalog(db: D1Database) {
+  const nowMs = Date.now();
+  if (catalogCache && catalogCache.expiresAt > nowMs) return catalogCache;
+  const [rRes, dRes] = await Promise.all([
+    db.prepare("SELECT * FROM restaurants ORDER BY rating DESC, id ASC").all<RestaurantRow>(),
+    db.prepare("SELECT * FROM dishes ORDER BY id ASC").all<DishRow>(),
+  ]);
+  const restaurantById = new Map<string, RestaurantRow>();
+  const restaurantsByCity = new Map<string, RestaurantRow[]>();
+  for (const r of rRes.results) {
+    restaurantById.set(r.id, r);
+    const arr = restaurantsByCity.get(r.city) ?? [];
+    arr.push(r);
+    restaurantsByCity.set(r.city, arr);
+  }
+  const dishesByRestaurant = new Map<string, MappedDish[]>();
+  for (const d of dRes.results) {
+    const mapped = mapDishForGuard(d);
+    const arr = dishesByRestaurant.get(d.restaurant_id) ?? [];
+    arr.push(mapped);
+    dishesByRestaurant.set(d.restaurant_id, arr);
+  }
+  catalogCache = {
+    expiresAt: nowMs + CATALOG_TTL_MS,
+    restaurants: rRes.results,
+    restaurantById,
+    restaurantsByCity,
+    dishesByRestaurant,
+  };
+  return catalogCache;
+}
+
 export async function searchRestaurants(
   db: D1Database,
   user: SafeUser,
@@ -334,36 +377,16 @@ export async function searchRestaurants(
   const safeOnly = params.includeSafeDishesOnly ?? true;
   const maxPricePaise = params.maxPriceRupees !== undefined ? rupeesToPaise(params.maxPriceRupees) : null;
 
-  let sql = "SELECT * FROM restaurants WHERE city = ?";
-  const binds: unknown[] = [effectiveCity];
-  if (params.cuisine) {
-    sql += " AND cuisine = ?";
-    binds.push(params.cuisine);
-  }
-  if (params.minRating !== undefined) {
-    sql += " AND rating >= ?";
-    binds.push(params.minRating);
-  }
-  sql += " ORDER BY rating DESC, id ASC";
-
-  const { results: restRows } = await db.prepare(sql).bind(...binds).all<RestaurantRow>();
+  const catalog = await getCatalog(db);
+  const restRows = (catalog.restaurantsByCity.get(effectiveCity) ?? []).filter((r) => {
+    if (params.cuisine && r.cuisine !== params.cuisine) return false;
+    if (params.minRating !== undefined && r.rating < params.minRating) return false;
+    return true;
+  });
   if (restRows.length === 0) {
     return { city: effectiveCity, page, pageSize, total: 0, hasMore: false, restaurants: [] };
   }
-
-  const placeholders = restRows.map(() => "?").join(",");
-  const { results: dishRows } = await db
-    .prepare(`SELECT * FROM dishes WHERE restaurant_id IN (${placeholders})`)
-    .bind(...restRows.map((r) => r.id))
-    .all<DishRow>();
-
-  const byRest = new Map<string, ReturnType<typeof mapDishForGuard>[]>();
-  for (const d of dishRows) {
-    const mapped = mapDishForGuard(d);
-    const list = byRest.get(d.restaurant_id) ?? [];
-    list.push(mapped);
-    byRest.set(d.restaurant_id, list);
-  }
+  const byRest = catalog.dishesByRestaurant;
 
   const q = params.query?.trim().toLowerCase() ?? "";
   const userPoint = { lat: user.lat, lng: user.lng };
@@ -429,17 +452,12 @@ export async function getMenu(
   },
   now: Date,
 ) {
-  const rest = await db
-    .prepare("SELECT * FROM restaurants WHERE id = ?")
-    .bind(params.restaurantId)
-    .first<RestaurantRow>();
+  const catalog = await getCatalog(db);
+  const rest = catalog.restaurantById.get(params.restaurantId);
   if (!rest) {
     throw new TwiggyDomainError("RESTAURANT_NOT_FOUND", `Restaurant "${params.restaurantId}" not found.`, "Use search_restaurants.");
   }
-  const { results: dishRows } = await db
-    .prepare("SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY id ASC")
-    .bind(rest.id)
-    .all<DishRow>();
+  const mappedDishes = catalog.dishesByRestaurant.get(rest.id) ?? [];
 
   const openNow = isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now);
   const q = params.query?.trim().toLowerCase() ?? "";
@@ -448,8 +466,7 @@ export async function getMenu(
   const userPoint = { lat: user.lat, lng: user.lng };
   const restPoint = { lat: rest.lat, lng: rest.lng };
 
-  const dishes = dishRows
-    .map(mapDishForGuard)
+  const dishes = mappedDishes
     .filter((d) => {
       if (params.vegOnly && d.vegType !== "veg") return false;
       if (maxPricePaise !== null && d.pricePaise > maxPricePaise) return false;

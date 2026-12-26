@@ -107,6 +107,8 @@ export default function GenieChatPage() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let receivedTerminal = false;
+      let partialText = "";
       const collectedTrace: ToolTraceEntry[] = [];
 
       while (true) {
@@ -122,11 +124,17 @@ export default function GenieChatPage() {
           const dataMatch = /^data:\s*(.+)$/m.exec(frame);
           if (!evMatch || !dataMatch) continue;
           const evName = evMatch[1]!.trim();
-          const data = JSON.parse(dataMatch[1]!.trim()) as Record<string, unknown>;
+          let data: Record<string, unknown>;
+          try {
+            data = JSON.parse(dataMatch[1]!.trim()) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
 
           if (evName === "conversation" && typeof data.conversationId === "string") {
             setConversationId(data.conversationId);
           } else if (evName === "token" && typeof data.text === "string") {
+            partialText += data.text;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId ? { ...m, content: m.content + data.text } : m,
@@ -143,6 +151,7 @@ export default function GenieChatPage() {
             setAwaitingHighValue(Boolean(data.awaitingHighValue));
             setHasPendingConfirmation(Boolean(data.hasPendingConfirmation));
           } else if (evName === "done") {
+            receivedTerminal = true;
             const finalReply = String(data.reply ?? "");
             const finalTrace = (data.toolTrace as ToolTraceEntry[]) ?? collectedTrace;
             setFsmState(String(data.fsmState ?? "browsing"));
@@ -154,13 +163,43 @@ export default function GenieChatPage() {
               ),
             );
           } else if (evName === "error") {
-            setErrorMsg(String(data.message ?? "Streaming error."));
+            receivedTerminal = true;
+            const errText = String(data.message ?? "Streaming error.");
+            setErrorMsg(errText);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId && !m.content.trim()
+                  ? { ...m, content: `Error: ${errText}`, toolTrace: collectedTrace }
+                  : m,
+              ),
+            );
           }
         }
       }
+
+      if (!receivedTerminal) {
+        const recoveredMsg =
+          "Genie's response stream ended unexpectedly (server runtime interrupted). Your cart has been synced — please retry.";
+        setErrorMsg(recoveredMsg);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: partialText
+                    ? `${partialText}\n\n[Interrupted — cart synced. Please retry.]`
+                    : `[${recoveredMsg}]`,
+                  toolTrace: collectedTrace,
+                }
+              : m,
+          ),
+        );
+      }
       await loadCart();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to reach Genie.");
+      const msg = err instanceof Error ? err.message : "Failed to reach Genie.";
+      setErrorMsg(msg);
+      await loadCart();
     } finally {
       setStreaming(false);
       setLiveTrace([]);

@@ -198,6 +198,158 @@ function resolveLlms(env: Env): Array<{ provider: string; modelId: string; model
   return out;
 }
 
+const mcpHandlerCache = new Map<number, ReturnType<typeof createWorkerMcpHandler>>();
+function getMcpHandler(env: Env) {
+  const speed = getSpeed(env);
+  if (env.SIM_CLOCK_ISO) {
+    return createWorkerMcpHandler(env.DB, () => getNow(env), speed);
+  }
+  let cached = mcpHandlerCache.get(speed);
+  if (!cached) {
+    cached = createWorkerMcpHandler(env.DB, () => new Date(), speed);
+    mcpHandlerCache.set(speed, cached);
+  }
+  return cached;
+}
+
+interface StaticToolDef {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+interface RawToolCall {
+  id?: string;
+  name?: string;
+  arguments?: unknown;
+  function?: { name?: string; arguments?: unknown };
+}
+
+const STATIC_TOOL_DEFS: StaticToolDef[] = [
+  { name: "search_restaurants", description: "Search open safe restaurants matching city, cuisine, price, rating, ETA, and spice.", parameters: { type: "object", properties: { city: { type: "string" }, query: { type: "string" }, cuisine: { type: "string" }, vegOnly: { type: "boolean" }, maxPriceRupees: { type: "number" }, minRating: { type: "number" }, maxEtaMinutes: { type: "number" }, minSpiceLevel: { type: "number" }, maxSpiceLevel: { type: "number" }, openOnly: { type: "boolean" }, pageSize: { type: "number" } } } },
+  { name: "get_menu", description: "Get a restaurant's menu with safety checks against the user's diet and allergens.", parameters: { type: "object", required: ["restaurantId"], properties: { restaurantId: { type: "string" }, query: { type: "string" }, vegOnly: { type: "boolean" }, maxPriceRupees: { type: "number" }, minSpiceLevel: { type: "number" }, maxSpiceLevel: { type: "number" }, includeBlocked: { type: "boolean" } } } },
+  { name: "add_to_cart", description: "Add a safe dish by exact dishId from get_menu to the cart.", parameters: { type: "object", required: ["dishId"], properties: { dishId: { type: "string" }, quantity: { type: "number" }, replaceCart: { type: "boolean" } } } },
+  { name: "update_cart_item", description: "Update quantity of a cart item (0 removes it).", parameters: { type: "object", required: ["dishId", "quantity"], properties: { dishId: { type: "string" }, quantity: { type: "number" } } } },
+  { name: "view_cart", description: "View current cart items and total pricing.", parameters: { type: "object", properties: {} } },
+  { name: "preview_order", description: "Preview order totals and get confirmationId (or high-value/over-budget gate).", parameters: { type: "object", properties: { acknowledgeHighValue: { type: "boolean" }, acknowledgeOverBudget: { type: "boolean" } } } },
+  { name: "track_order", description: "Track an order by orderId.", parameters: { type: "object", required: ["orderId"], properties: { orderId: { type: "string" } } } },
+  { name: "cancel_order", description: "Cancel an order (allowed only in PLACED or ACCEPTED).", parameters: { type: "object", required: ["orderId"], properties: { orderId: { type: "string" }, reason: { type: "string" } } } },
+  { name: "get_profile", description: "Get the signed-in user's profile and dietary rules.", parameters: { type: "object", properties: {} } },
+];
+
+const PLACE_ORDER_TOOL_DEF: StaticToolDef = {
+  name: "place_order",
+  description: "Place the previewed order using confirmationId.",
+  parameters: { type: "object", required: ["confirmationId"], properties: { confirmationId: { type: "string" }, acknowledgeOverBudget: { type: "boolean" } } },
+};
+
+const MAX_AGENT_STEPS = 4;
+
+async function runNativeWorkersAiLoop(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ai: any;
+  modelId: string;
+  systemPrompt: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  userText: string;
+  toolDefs: StaticToolDef[];
+  executeTool: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+}): Promise<{ reply: string; inputTokens: number; outputTokens: number }> {
+  const messages: Array<Record<string, unknown>> = [
+    { role: "system", content: params.systemPrompt },
+    ...params.history,
+    { role: "user", content: params.userText },
+  ];
+  const tools = params.toolDefs.map((t) => ({ type: "function", function: t }));
+  let inputTokens = 0;
+  let outputTokens = 0;
+
+  for (let step = 0; step < MAX_AGENT_STEPS; step += 1) {
+    const res = (await params.ai.run(params.modelId, {
+      messages,
+      tools,
+      max_tokens: 550,
+    })) as {
+      response?: string | null;
+      tool_calls?: RawToolCall[];
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: RawToolCall[];
+        };
+      }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    inputTokens += Number(res.usage?.prompt_tokens ?? 0);
+    outputTokens += Number(res.usage?.completion_tokens ?? 0);
+
+    const oaiMsg = res.choices?.[0]?.message;
+    const rawCalls: RawToolCall[] = oaiMsg?.tool_calls ?? res.tool_calls ?? [];
+    const contentText = (oaiMsg?.content ?? res.response ?? "").toString();
+
+    if (!rawCalls || rawCalls.length === 0) {
+      return { reply: contentText, inputTokens, outputTokens };
+    }
+
+    messages.push({
+      role: "assistant",
+      content: contentText || null,
+      tool_calls: rawCalls.map((tc, i) => ({
+        id: tc.id ?? `call_${step}_${i}`,
+        type: "function",
+        function: {
+          name: tc.function?.name ?? tc.name ?? "",
+          arguments:
+            typeof (tc.function?.arguments ?? tc.arguments) === "string"
+              ? (tc.function?.arguments ?? tc.arguments)
+              : JSON.stringify(tc.function?.arguments ?? tc.arguments ?? {}),
+        },
+      })),
+    });
+
+    for (let i = 0; i < rawCalls.length; i += 1) {
+      const tc = rawCalls[i]!;
+      const name = tc.function?.name ?? tc.name ?? "";
+      const rawArgs = tc.function?.arguments ?? tc.arguments ?? {};
+      let parsedArgs: Record<string, unknown> = {};
+      if (typeof rawArgs === "string") {
+        try { parsedArgs = JSON.parse(rawArgs) as Record<string, unknown>; } catch { parsedArgs = {}; }
+      } else if (rawArgs && typeof rawArgs === "object") {
+        parsedArgs = rawArgs as Record<string, unknown>;
+      }
+      const toolOut = await params.executeTool(name, parsedArgs);
+      // Keep tool JSON compact so follow-up LLM step stays fast and low-CPU
+      const compact = JSON.stringify(toolOut).slice(0, 3500);
+      messages.push({
+        role: "tool",
+        tool_call_id: tc.id ?? `call_${step}_${i}`,
+        name,
+        content: compact,
+      });
+    }
+  }
+
+  // Final concise wrap-up call with no tools so user always gets an answer
+  const finalRes = (await params.ai.run(params.modelId, {
+    messages: [
+      ...messages,
+      { role: "system", content: "Summarize the tool results concisely for the user. Do not invent dishes or prices." },
+    ],
+    max_tokens: 450,
+  })) as {
+    response?: string | null;
+    choices?: Array<{ message?: { content?: string | null } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
+  inputTokens += Number(finalRes.usage?.prompt_tokens ?? 0);
+  outputTokens += Number(finalRes.usage?.completion_tokens ?? 0);
+  return {
+    reply: (finalRes.choices?.[0]?.message?.content ?? finalRes.response ?? "").toString(),
+    inputTokens,
+    outputTokens,
+  };
+}
+
 const app = new Hono<{ Bindings: Env }>();
 
 // CORS middleware honoring APP_ORIGIN allow-list + credentials
@@ -873,7 +1025,7 @@ app.post("/api/chat", async (c) => {
 
   const authz = evaluateTurnAuthorization(gate, intent, now);
   const enc = new TextEncoder();
-  const mcpHandler = createWorkerMcpHandler(c.env.DB, () => getNow(c.env), getSpeed(c.env));
+  const mcpHandler = getMcpHandler(c.env);
 
   const callMcp = async (name: string, args: Record<string, unknown>) => {
     const req = new Request(`${new URL(c.req.url).origin}/mcp`, {
@@ -884,16 +1036,24 @@ app.post("/api/chat", async (c) => {
     const res = await mcpHandler.fetch(req, { authInfo: { token: "genie", clientId: "genie", scopes: ["mcp"], extra: { user: auth.user } } });
     const raw = await res.text();
     const jsonLine = raw.startsWith("{") ? raw : raw.split("\n").find((l) => l.startsWith("data:"))?.slice(5).trim() ?? "{}";
-    const parsed = JSON.parse(jsonLine) as { result?: { isError?: boolean; structuredContent?: Record<string, unknown>; content?: Array<{ text?: string }> } };
+    let parsed: { result?: { isError?: boolean; structuredContent?: Record<string, unknown>; content?: Array<{ text?: string }> } } = {};
+    try { parsed = JSON.parse(jsonLine); } catch { return { ok: false, data: { code: "MCP_PARSE_ERROR", message: raw.slice(0, 200) } }; }
     if (parsed.result?.isError) {
-      return { ok: false, data: JSON.parse(parsed.result.content?.[0]?.text ?? "{}") as Record<string, unknown> };
+      const errTxt = parsed.result.content?.[0]?.text ?? "{}";
+      try {
+        return { ok: false, data: JSON.parse(errTxt) as Record<string, unknown> };
+      } catch {
+        return { ok: false, data: { code: "VALIDATION_ERROR", message: errTxt } };
+      }
     }
     return { ok: true, data: parsed.result?.structuredContent ?? {} };
   };
 
   const stream = new ReadableStream({
     async start(controller) {
+      let terminalSent = false;
       const send = (event: string, data: unknown) => {
+        if (event === "done" || event === "error") terminalSent = true;
         controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
       };
       const finish = async (reply: string, trace: Array<Record<string, unknown>>, usage: Record<string, unknown>) => {
@@ -1083,21 +1243,47 @@ app.post("/api/chat", async (c) => {
         let usedModel = llms[0]!.modelId;
         let lastErr: unknown;
 
+        const nativeToolDefs = authz.allowPlaceOrder && gate.pendingConfirmationId
+          ? [...STATIC_TOOL_DEFS, PLACE_ORDER_TOOL_DEF]
+          : STATIC_TOOL_DEFS;
+
+        const execTool = async (name: string, args: Record<string, unknown>) => {
+          const valid = nativeToolDefs.some((t) => t.name === name);
+          if (!valid) {
+            return { code: "TOOL_NOT_ALLOWED", message: `Tool "${name}" is not available in this turn.` };
+          }
+          return wrap(name)(args);
+        };
+
         for (const llm of llms) {
           try {
             usedProvider = llm.provider;
             usedModel = llm.modelId;
             reply = "";
-            const st = streamText({
-              model: llm.model,
-              system: systemPrompt,
-              messages: [...history, { role: "user", content: text }],
-              tools,
-              stopWhen: stepCountIs(8),
-            });
-            for await (const chunk of st.textStream) {
-              reply += chunk;
-              send("token", { text: chunk });
+            if (llm.provider === "cloudflare-workers-ai" && c.env.AI) {
+              const out = await runNativeWorkersAiLoop({
+                ai: c.env.AI,
+                modelId: llm.modelId,
+                systemPrompt,
+                history,
+                userText: text,
+                toolDefs: nativeToolDefs,
+                executeTool: execTool,
+              });
+              reply = out.reply;
+              if (reply) send("token", { text: reply });
+            } else {
+              const st = streamText({
+                model: llm.model,
+                system: systemPrompt,
+                messages: [...history, { role: "user", content: text }],
+                tools,
+                stopWhen: stepCountIs(MAX_AGENT_STEPS),
+              });
+              for await (const chunk of st.textStream) {
+                reply += chunk;
+                send("token", { text: chunk });
+              }
             }
             lastErr = undefined;
             break;
@@ -1115,13 +1301,18 @@ app.post("/api/chat", async (c) => {
       } catch (err) {
         send("error", { message: err instanceof Error ? err.message : "Chat failed" });
       } finally {
+        if (!terminalSent) {
+          try {
+            controller.enqueue(enc.encode(`event: error\ndata: ${JSON.stringify({ message: "Stream ended unexpectedly before completion." })}\n\n`));
+          } catch { /* controller closed */ }
+        }
         controller.close();
       }
     },
   });
 
   return new Response(stream, {
-    headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
+    headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" },
   });
 });
 
@@ -1136,7 +1327,7 @@ app.all("/mcp", async (c) => {
       { "WWW-Authenticate": 'Bearer realm="twiggy-mcp"' },
     );
   }
-  const handler = createWorkerMcpHandler(c.env.DB, () => getNow(c.env), getSpeed(c.env));
+  const handler = getMcpHandler(c.env);
   const res = await handler.fetch(c.req.raw, {
     authInfo: { token: rawToken!, clientId: auth.tokenId, scopes: ["mcp"], extra: { user: auth.user } },
   });
