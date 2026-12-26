@@ -1,0 +1,16 @@
+title = "Twiggy Genie gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow intentional dummy values in .env.example and docs"
+paths = [
+  '''^\.env\.example$''',
+  '''^docker-compose\.yml$''',
+]
+regexes = [
+  '''TwiggyDemo123!''',
+  '''twiggy_local_only''',
+  '''replace-with-32-byte-random-hex-in-prod''',
+]
