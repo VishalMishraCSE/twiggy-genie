@@ -152,6 +152,43 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  evals:
+    dependencies:
+      '@modelcontextprotocol/client':
+        specifier: 2.6.0
+        version: 2.6.0
+      '@twiggy/core':
+        specifier: workspace:*
+        version: link:../packages/core
+      '@twiggy/server':
+        specifier: workspace:*
+        version: link:../apps/server
+      dotenv:
+        specifier: 18.0.10
+        version: 18.0.10
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@electric-sql/pglite@0.6.4)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.4
+        version: 0.6.4
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      tsx:
+        specifier: 4.23.16
+        version: 4.23.16
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))
+
   packages/core:
     dependencies:
       zod:
