@@ -448,15 +448,15 @@ export default function GenieChatPage() {
   const chips = contextChips.length > 0 ? contextChips : getFallbackChips(user.diet);
 
   return (
-    <div className="pb-20 lg:pb-0">
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_390px]">
-        {/* Main Genie Chat Column */}
+    <div className="pb-16 lg:pb-0">
+      <div className="grid grid-cols-1 gap-4 lg:h-[calc(100dvh-5rem)] lg:grid-cols-[minmax(0,1fr)_370px] xl:grid-cols-[minmax(0,1fr)_390px]">
+        {/* Main Genie Chat Column — bounded to browser viewport height so header & input stay visible */}
         <section
           aria-label="Genie chat"
-          className="flex min-h-[calc(100vh-7rem)] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/95 shadow-[var(--shadow-card)]"
+          className="flex h-[calc(100dvh-11rem)] min-h-[460px] w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/95 shadow-[var(--shadow-card)] lg:h-full lg:min-h-0"
         >
           {/* Glowing Silk Wave Hero Header */}
-          <div className="hero-wave-bg relative flex flex-wrap items-center justify-between gap-3 overflow-hidden border-b border-[var(--border)] px-5 py-4 sm:px-6 sm:py-5">
+          <div className="hero-wave-bg relative flex shrink-0 flex-wrap items-center justify-between gap-2.5 overflow-hidden border-b border-[var(--border)] px-4 py-3 sm:px-5">
             {/* Decorative translucent violet wave SVG (aria-hidden) */}
             <svg
               aria-hidden="true"
@@ -476,12 +476,12 @@ export default function GenieChatPage() {
               <path d="M110,130 C250,40 370,110 530,22" fill="none" stroke="#a855f7" strokeWidth="1.2" strokeOpacity="0.35" />
             </svg>
 
-            <div className="relative z-10 flex min-w-0 items-center gap-3.5">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#c084fc]/40 bg-gradient-to-br from-[#8b429e] to-[#4a1e59] text-white shadow-[0_0_30px_-4px_rgba(168,85,247,0.75)]">
-                <IconSparkles className="h-6 w-6" />
+            <div className="relative z-10 flex min-w-0 items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#c084fc]/40 bg-gradient-to-br from-[#8b429e] to-[#4a1e59] text-white shadow-[0_0_24px_-4px_rgba(168,85,247,0.75)]">
+                <IconSparkles className="h-5 w-5" />
               </span>
               <div className="min-w-0">
-                <h1 className="font-display text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
+                <h1 className="font-display text-lg font-bold tracking-tight text-[var(--text)] sm:text-xl">
                   Genie Ordering Assistant
                 </h1>
                 <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-muted)]">
@@ -534,9 +534,9 @@ export default function GenieChatPage() {
           </div>
 
           {/* Message Feed */}
-          <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6">
+          <div className="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
             {messages.length === 0 && (
-              <div className="py-10 text-center">
+              <div className="my-auto py-4 text-center">
                 <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--plum-text)]/35 bg-[var(--plum-soft)] text-[var(--plum-text)] shadow-[var(--shadow-glow)]">
                   <IconSparkles className="h-7 w-7" />
                 </span>
@@ -700,8 +700,8 @@ export default function GenieChatPage() {
             <div ref={bottomRef} />
           </div>
 
-          {/* Sleek Dark Glass Input Bar */}
-          <div className="space-y-2 border-t border-[var(--border)] bg-[var(--surface)]/90 p-3 sm:px-5 sm:py-4">
+          {/* Sleek Dark Glass Input Bar — always visible at bottom of viewport */}
+          <div className="shrink-0 space-y-2 border-t border-[var(--border)] bg-[var(--surface)]/95 px-3 py-2.5 sm:px-5 sm:py-3">
             <VoiceControls
               onTranscriptReady={(t) => void sendMessage(t)}
               lastAssistantReply={messages.filter((m) => m.role === "assistant").at(-1)?.content}
@@ -739,69 +739,67 @@ export default function GenieChatPage() {
           </div>
         </section>
 
-        {/* Desktop Fixed Right Column: Live Order Ticket + Quick Actions */}
-        <div className="hidden lg:block">
-          <div className="sticky top-20 flex flex-col gap-4">
-            <div className={itemCount > 0 ? "max-h-[calc(100vh-6.5rem)]" : ""}>
-              <CartPanel
-                cart={cart}
-                fsmState={fsmState}
-                hasPendingConfirmation={hasPendingConfirmation}
-                awaitingHighValue={awaitingHighValue}
-                busy={streaming}
-                onUpdateQty={handleUpdateQty}
-                onClear={handleClearCart}
-                onPreview={() => sendMessage("preview my order")}
-                onConfirm={() => sendMessage("Yes, confirm order.", "confirm")}
-              />
-            </div>
-
-            {itemCount === 0 && (
-              <section
-                aria-label="Quick actions"
-                className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)]/90 p-4 shadow-[var(--shadow-card)]"
-              >
-                <div className="flex items-center gap-2 font-display text-sm font-bold text-[var(--text)]">
-                  <IconZap className="h-4 w-4 text-[var(--plum-text)]" />
-                  <span>Quick Actions</span>
-                </div>
-                <div className="mt-3 grid grid-cols-2 gap-2.5">
-                  <Link
-                    href="/browse"
-                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-3 transition hover:border-[var(--plum-text)]"
-                  >
-                    <IconUtensils className="h-4 w-4 text-[var(--plum-text)]" />
-                    <p className="mt-1.5 text-xs font-bold text-[var(--text)]">Browse Menus</p>
-                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Find dishes near you</p>
-                  </Link>
-                  <Link
-                    href="/solver"
-                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-3 transition hover:border-[var(--plum-text)]"
-                  >
-                    <IconCompass className="h-4 w-4 text-[var(--plum-text)]" />
-                    <p className="mt-1.5 text-xs font-bold text-[var(--text)]">Meal Solver</p>
-                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Multi-diner &amp; budget</p>
-                  </Link>
-                  <Link
-                    href="/group"
-                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-3 transition hover:border-[var(--plum-text)]"
-                  >
-                    <IconUsers className="h-4 w-4 text-[var(--plum-text)]" />
-                    <p className="mt-1.5 text-xs font-bold text-[var(--text)]">Group Order</p>
-                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Exact paise split</p>
-                  </Link>
-                  <Link
-                    href="/profile"
-                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-3 transition hover:border-[var(--plum-text)]"
-                  >
-                    <IconUser className="h-4 w-4 text-[var(--plum-text)]" />
-                    <p className="mt-1.5 text-xs font-bold text-[var(--text)]">Update Profile</p>
-                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Diet &amp; allergens</p>
-                  </Link>
-                </div>
-              </section>
-            )}
+        {/* Desktop Fixed Right Column: Live Order Ticket + Quick Actions fit inside viewport */}
+        <div className="hidden lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:gap-3 lg:overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col">
+            <CartPanel
+              cart={cart}
+              fsmState={fsmState}
+              hasPendingConfirmation={hasPendingConfirmation}
+              awaitingHighValue={awaitingHighValue}
+              busy={streaming}
+              onUpdateQty={handleUpdateQty}
+              onClear={handleClearCart}
+              onPreview={() => sendMessage("preview my order")}
+              onConfirm={() => sendMessage("Yes, confirm order.", "confirm")}
+            />
           </div>
+
+          {itemCount === 0 && (
+            <section
+              aria-label="Quick actions"
+              className="shrink-0 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)]/90 p-3 shadow-[var(--shadow-card)]"
+            >
+              <div className="flex items-center gap-1.5 font-display text-xs font-bold text-[var(--text)]">
+                <IconZap className="h-3.5 w-3.5 text-[var(--plum-text)]" />
+                <span>Quick Actions</span>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <Link
+                  href="/browse"
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2.5 transition hover:border-[var(--plum-text)]"
+                >
+                  <IconUtensils className="h-3.5 w-3.5 text-[var(--plum-text)]" />
+                  <p className="mt-1 text-xs font-bold text-[var(--text)]">Browse Menus</p>
+                  <p className="text-[10px] text-[var(--text-muted)]">Find dishes near you</p>
+                </Link>
+                <Link
+                  href="/solver"
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2.5 transition hover:border-[var(--plum-text)]"
+                >
+                  <IconCompass className="h-3.5 w-3.5 text-[var(--plum-text)]" />
+                  <p className="mt-1 text-xs font-bold text-[var(--text)]">Meal Solver</p>
+                  <p className="text-[10px] text-[var(--text-muted)]">Multi-diner &amp; budget</p>
+                </Link>
+                <Link
+                  href="/group"
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2.5 transition hover:border-[var(--plum-text)]"
+                >
+                  <IconUsers className="h-3.5 w-3.5 text-[var(--plum-text)]" />
+                  <p className="mt-1 text-xs font-bold text-[var(--text)]">Group Order</p>
+                  <p className="text-[10px] text-[var(--text-muted)]">Exact paise split</p>
+                </Link>
+                <Link
+                  href="/profile"
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-2.5 transition hover:border-[var(--plum-text)]"
+                >
+                  <IconUser className="h-3.5 w-3.5 text-[var(--plum-text)]" />
+                  <p className="mt-1 text-xs font-bold text-[var(--text)]">Update Profile</p>
+                  <p className="text-[10px] text-[var(--text-muted)]">Diet &amp; allergens</p>
+                </Link>
+              </div>
+            </section>
+          )}
         </div>
       </div>
 

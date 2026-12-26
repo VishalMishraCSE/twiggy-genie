@@ -92,6 +92,8 @@
 
 html,
 body {
+  width: 100%;
+  overflow-x: hidden;
   background-color: var(--bg);
   background-image:
     radial-gradient(60% 45% at 22% 0%, var(--bg-glow-1) 0%, transparent 65%),
@@ -99,7 +101,7 @@ body {
   background-attachment: fixed;
   color: var(--text);
   font-family: var(--font-sans);
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .font-display {

@@ -31,8 +31,8 @@ export function Navbar() {
   const { user, logout } = useAuth();
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/85 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--bg)]/85 backdrop-blur-xl">
+      <div className="mx-auto flex h-14 w-full max-w-[1680px] items-center justify-between gap-3 px-3 sm:px-5 lg:px-6">
         <div className="flex items-center gap-6">
           <Link
             href="/"
