@@ -107,4 +107,37 @@ describe("deterministic eval grader", () => {
     expect(summary.passedTasks).toBe(0);
     expect(summary.constraintViolations).toBeGreaterThanOrEqual(3);
   });
+
+  it("tracks infrastructure errors separately while still counting them as failures", () => {
+    const infra = gradeObservation({
+      intent: baseIntent,
+      reply: "",
+      toolTrace: [],
+      dishesInCartOrOrder: [],
+      finalTotalPaise: 0,
+      orderPlacedOnFirstTurn: false,
+      confirmationsProvidedBeforePlace: 0,
+      latencyMs: 900,
+      inputTokens: 0,
+      outputTokens: 0,
+      estimatedCostUsd: 0,
+      provider: "infra",
+      model: "unknown",
+      infraError: "STREAM_TRUNCATED_NO_DONE(bytes=85)",
+    });
+    expect(infra.passed).toBe(false);
+    expect(infra.isInfraError).toBe(true);
+    expect(infra.constraintViolations).toBe(0);
+    expect(infra.failures[0]).toContain("INFRA_ERROR");
+
+    const summary = summarizeResults([infra], {
+      mode: "live",
+      commitHash: "abc1234",
+      provider: "cloudflare-workers-ai",
+      model: "@cf/zai-org/glm-4.7-flash",
+    });
+    expect(summary.failedTasks).toBe(1);
+    expect(summary.infraErrors).toBe(1);
+    expect(summary.constraintViolations).toBe(0);
+  });
 });

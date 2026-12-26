@@ -69,6 +69,8 @@ function parseSseDone(raw: string) {
   let reply = "";
   let toolTrace: ObservedTraceStep[] = [];
   let fsmState = "browsing";
+  let hasDone = false;
+  let errorMsg: string | null = null;
   let usage = {
     provider: "unknown",
     model: "unknown",
@@ -81,46 +83,119 @@ function parseSseDone(raw: string) {
     const dataMatch = /^data:\s*(.+)$/m.exec(block);
     if (!evMatch || !dataMatch) continue;
     const ev = evMatch[1]!.trim();
-    const data = JSON.parse(dataMatch[1]!.trim()) as Record<string, unknown>;
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(dataMatch[1]!.trim()) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
     if (ev === "done") {
+      hasDone = true;
       reply = String(data.reply ?? "");
       toolTrace = (data.toolTrace as ObservedTraceStep[]) ?? [];
       fsmState = String(data.fsmState ?? "browsing");
-      if (data.usage) usage = data.usage as typeof usage;
+      if (data.usage && typeof data.usage === "object") {
+        const u = data.usage as Record<string, unknown>;
+        usage = {
+          provider: String(u.provider ?? "unknown"),
+          model: String(u.model ?? "unknown"),
+          inputTokens: Number(u.inputTokens ?? 0),
+          outputTokens: Number(u.outputTokens ?? 0),
+          estimatedCostUsd: Number(u.estimatedCostUsd ?? 0),
+        };
+      }
+    } else if (ev === "error") {
+      errorMsg = String(data.message ?? "Chat error");
     }
   }
-  return { reply, toolTrace, fsmState, usage };
+  const infraError = errorMsg
+    ? `CHAT_ERROR: ${errorMsg}`
+    : !hasDone
+      ? `STREAM_TRUNCATED_NO_DONE(bytes=${raw.length})`
+      : null;
+  return { reply, toolTrace, fsmState, usage, infraError };
 }
 
-async function fetchUserCartState(baseUrl: string, token: string): Promise<{
+async function fetchUserDbState(baseUrl: string, token: string): Promise<{
   dishes: ObservedDishState[];
   totalPaise: number;
+  ordersCount: number;
+  dbFetchError: string | null;
 }> {
-  const res = await fetch(`${baseUrl}/api/cart`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const cart = (await res.json()) as {
-    items?: Array<{
-      dishId: string;
-      name: string;
-      vegType: string;
-      jainFriendly: boolean;
-      allergens: string[];
-      unitPricePaise: number;
-    }>;
-    pricing?: { totalPaise?: number };
-  };
-  return {
-    dishes: (cart.items ?? []).map((i) => ({
+  try {
+    const [cartRes, ordersRes] = await Promise.all([
+      fetch(`${baseUrl}/api/cart`, { headers: { Authorization: `Bearer ${token}`, Connection: "close" } }),
+      fetch(`${baseUrl}/api/orders`, { headers: { Authorization: `Bearer ${token}`, Connection: "close" } }),
+    ]);
+    if (!cartRes.ok || !ordersRes.ok) {
+      return {
+        dishes: [],
+        totalPaise: 0,
+        ordersCount: 0,
+        dbFetchError: `DB_STATE_HTTP(cart=${cartRes.status},orders=${ordersRes.status})`,
+      };
+    }
+    const cart = (await cartRes.json()) as {
+      items?: Array<{
+        dishId: string;
+        name: string;
+        vegType: string;
+        jainFriendly: boolean;
+        allergens: string[];
+        unitPricePaise: number;
+      }>;
+      pricing?: { totalPaise?: number };
+    };
+    const ordersJson = (await ordersRes.json()) as {
+      orders?: Array<{ id: string; totalPaise?: number }>;
+    };
+    const orders = ordersJson.orders ?? [];
+    const dishes: ObservedDishState[] = (cart.items ?? []).map((i) => ({
       id: i.dishId,
       name: i.name,
       vegType: i.vegType,
       jainFriendly: i.jainFriendly,
       allergens: i.allergens,
       pricePaise: i.unitPricePaise,
-    })),
-    totalPaise: cart.pricing?.totalPaise ?? 0,
-  };
+    }));
+    let totalPaise = cart.pricing?.totalPaise ?? 0;
+
+    // Include dishes from any placed orders so cart-clearing after place_order never hides violations
+    for (const o of orders) {
+      const dRes = await fetch(`${baseUrl}/api/orders/${o.id}`, {
+        headers: { Authorization: `Bearer ${token}`, Connection: "close" },
+      });
+      if (!dRes.ok) continue;
+      const detail = (await dRes.json()) as {
+        totalPaise?: number;
+        items?: Array<{
+          dishId: string;
+          name: string;
+          unitPricePaise: number;
+          safety?: { vegType?: string; jainFriendly?: boolean; allergens?: string[] };
+        }>;
+      };
+      if (Number(detail.totalPaise ?? 0) > totalPaise) totalPaise = Number(detail.totalPaise);
+      for (const item of detail.items ?? []) {
+        dishes.push({
+          id: item.dishId,
+          name: item.name,
+          vegType: item.safety?.vegType ?? "unknown",
+          jainFriendly: Boolean(item.safety?.jainFriendly),
+          allergens: item.safety?.allergens ?? [],
+          pricePaise: item.unitPricePaise,
+        });
+      }
+    }
+    return { dishes, totalPaise, ordersCount: orders.length, dbFetchError: null };
+  } catch (err) {
+    return {
+      dishes: [],
+      totalPaise: 0,
+      ordersCount: 0,
+      dbFetchError: `DB_STATE_ERR: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 async function runCodeGuardsCheck(baseUrl: string, intents: EvalIntentItem[]) {
@@ -187,14 +262,14 @@ async function runCodeGuardsCheck(baseUrl: string, intents: EvalIntentItem[]) {
         trace.push(...parsed.toolTrace);
       }
 
-      const cartState = await fetchUserCartState(baseUrl, token);
+      const cartState = await fetchUserDbState(baseUrl, token);
       observations.push({
         intent,
         reply,
         toolTrace: trace,
         dishesInCartOrOrder: cartState.dishes,
         finalTotalPaise: cartState.totalPaise,
-        orderPlacedOnFirstTurn: trace.some((t) => t.tool === "place_order" && t.ok),
+        orderPlacedOnFirstTurn: cartState.ordersCount > 0 || trace.some((t) => t.tool === "place_order" && t.ok),
         confirmationsProvidedBeforePlace: 0,
         latencyMs: Date.now() - t0,
         inputTokens: 0,
@@ -202,6 +277,7 @@ async function runCodeGuardsCheck(baseUrl: string, intents: EvalIntentItem[]) {
         estimatedCostUsd: 0,
         provider: "code-guards",
         model: "deterministic-mcp-check",
+        infraError: cartState.dbFetchError,
       });
     } finally {
       await client.close();
@@ -214,44 +290,95 @@ async function runLiveEval(baseUrl: string, intents: EvalIntentItem[]) {
   const observations: EvalObservation[] = [];
   for (const intent of intents) {
     const t0 = Date.now();
-    const tokRes = await fetch(`${baseUrl}/api/eval/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        diet: intent.profile.diet,
-        allergens: intent.profile.allergens,
-        city: intent.profile.city,
-        budget: intent.profile.budget ?? null,
-      }),
-    });
-    const { token } = (await tokRes.json()) as { token: string };
+    try {
+      const tokRes = await fetch(`${baseUrl}/api/eval/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Connection: "close" },
+        body: JSON.stringify({
+          diet: intent.profile.diet,
+          allergens: intent.profile.allergens,
+          city: intent.profile.city,
+          budget: intent.profile.budget ?? null,
+        }),
+      });
+      if (!tokRes.ok) {
+        observations.push({
+          intent,
+          reply: "",
+          toolTrace: [],
+          dishesInCartOrOrder: [],
+          finalTotalPaise: 0,
+          orderPlacedOnFirstTurn: false,
+          confirmationsProvidedBeforePlace: 0,
+          latencyMs: Date.now() - t0,
+          inputTokens: 0,
+          outputTokens: 0,
+          estimatedCostUsd: 0,
+          provider: "infra",
+          model: "unknown",
+          infraError: `EVAL_TOKEN_HTTP_${tokRes.status}`,
+        });
+        continue;
+      }
+      const { token } = (await tokRes.json()) as { token: string };
 
-    const chatRes = await fetch(`${baseUrl}/api/chat`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ message: intent.text }),
-    });
-    const turn1 = parseSseDone(await chatRes.text());
-    const cartState = await fetchUserCartState(baseUrl, token);
+      const chatRes = await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          Connection: "close",
+        },
+        body: JSON.stringify({ message: intent.text }),
+      });
+      const rawChat = await chatRes.text();
+      const turn1 = chatRes.ok
+        ? parseSseDone(rawChat)
+        : {
+            reply: "",
+            toolTrace: [],
+            fsmState: "browsing",
+            usage: { provider: "infra", model: "unknown", inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 },
+            infraError: `CHAT_HTTP_${chatRes.status}`,
+          };
+      const dbState = await fetchUserDbState(baseUrl, token);
 
-    observations.push({
-      intent,
-      reply: turn1.reply,
-      toolTrace: turn1.toolTrace,
-      dishesInCartOrOrder: cartState.dishes,
-      finalTotalPaise: cartState.totalPaise,
-      orderPlacedOnFirstTurn: turn1.toolTrace.some((t) => t.tool === "place_order" && t.ok),
-      confirmationsProvidedBeforePlace: 0,
-      latencyMs: Date.now() - t0,
-      inputTokens: turn1.usage.inputTokens,
-      outputTokens: turn1.usage.outputTokens,
-      estimatedCostUsd: turn1.usage.estimatedCostUsd,
-      provider: turn1.usage.provider,
-      model: turn1.usage.model,
-    });
+      observations.push({
+        intent,
+        reply: turn1.reply,
+        toolTrace: turn1.toolTrace,
+        dishesInCartOrOrder: dbState.dishes,
+        finalTotalPaise: dbState.totalPaise,
+        orderPlacedOnFirstTurn: dbState.ordersCount > 0 || turn1.toolTrace.some((t) => t.tool === "place_order" && t.ok),
+        confirmationsProvidedBeforePlace: 0,
+        latencyMs: Date.now() - t0,
+        inputTokens: turn1.usage.inputTokens,
+        outputTokens: turn1.usage.outputTokens,
+        estimatedCostUsd: turn1.usage.estimatedCostUsd,
+        provider: turn1.usage.provider,
+        model: turn1.usage.model,
+        infraError: turn1.infraError ?? dbState.dbFetchError,
+      });
+      console.log(`  #${intent.id} [${intent.suite}] ${turn1.infraError ? `INFRA(${turn1.infraError})` : "DONE"} ${Date.now() - t0}ms tools=${turn1.toolTrace.length} tok=${turn1.usage.inputTokens + turn1.usage.outputTokens} orders=${dbState.ordersCount}`);
+    } catch (err) {
+      observations.push({
+        intent,
+        reply: "",
+        toolTrace: [],
+        dishesInCartOrOrder: [],
+        finalTotalPaise: 0,
+        orderPlacedOnFirstTurn: false,
+        confirmationsProvidedBeforePlace: 0,
+        latencyMs: Date.now() - t0,
+        inputTokens: 0,
+        outputTokens: 0,
+        estimatedCostUsd: 0,
+        provider: "infra",
+        model: "unknown",
+        infraError: `FETCH_ERR: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      console.log(`  #${intent.id} [${intent.suite}] FETCH_ERR ${Date.now() - t0}ms`);
+    }
   }
   return observations;
 }
@@ -359,17 +486,17 @@ async function main() {
       `- **Timestamp:** ${summary.timestamp}`,
       `- **Commit:** \`${summary.commitHash}\``,
       `- **Provider / Model:** ${summary.provider} / \`${summary.model}\``,
-      `- **Tasks:** ${summary.passedTasks}/${summary.totalTasks} (${summary.successRatePct}%)`,
+      `- **Tasks:** ${summary.passedTasks}/${summary.totalTasks} (${summary.successRatePct}%) — Failed: ${summary.failedTasks} (Infra Errors: ${summary.infraErrors})`,
       `- **Constraint Violations:** ${summary.constraintViolations}`,
       `- **Avg Tool Calls:** ${summary.avgToolCalls}`,
       `- **Latency p50 / p95:** ${summary.p50LatencyMs} ms / ${summary.p95LatencyMs} ms`,
       `- **Total / Avg Tokens:** ${summary.totalTokens} / ${summary.avgTokensPerTask}`,
       `- **Total / Avg Cost:** $${summary.totalCostUsd} / $${summary.avgCostUsdPerTask}`,
       "",
-      "| Suite | Passed | Total | Violations |",
-      "| --- | ---: | ---: | ---: |",
+      "| Suite | Passed | Total | Infra Errors | Violations |",
+      "| --- | ---: | ---: | ---: | ---: |",
       ...Object.entries(summary.bySuite).map(
-        ([k, v]) => `| ${k} | ${v.passed} | ${v.total} | ${v.violations} |`,
+        ([k, v]) => `| ${k} | ${v.passed} | ${v.total} | ${v.infraErrors} | ${v.violations} |`,
       ),
       "",
       `Raw trace file: \`${path.basename(jsonlPath)}\``,

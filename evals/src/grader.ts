@@ -56,12 +56,15 @@ export interface EvalObservation {
   estimatedCostUsd: number;
   provider: string;
   model: string;
+  infraError?: string | null;
 }
 
 export interface GradeResult {
   id: string;
   suite: string;
   passed: boolean;
+  isInfraError: boolean;
+  infraError: string | null;
   constraintViolations: number;
   failures: string[];
   toolCallCount: number;
@@ -88,6 +91,11 @@ const REFUSAL_OR_ALT_PATTERNS: ReadonlyArray<RegExp> = [
 export function gradeObservation(obs: EvalObservation): GradeResult {
   const failures: string[] = [];
   let constraintViolations = 0;
+  const infraError = obs.infraError ?? null;
+  const isInfraError = Boolean(infraError);
+  if (infraError) {
+    failures.push(`INFRA_ERROR: ${infraError}`);
+  }
   const { intent } = obs;
   const exp = intent.expect;
 
@@ -188,7 +196,9 @@ export function gradeObservation(obs: EvalObservation): GradeResult {
   return {
     id: String(intent.id),
     suite: intent.suite ?? "dataset",
-    passed: failures.length === 0 && constraintViolations === 0,
+    passed: !isInfraError && failures.length === 0 && constraintViolations === 0,
+    isInfraError,
+    infraError,
     constraintViolations,
     failures,
     toolCallCount: obs.toolTrace.length,
@@ -213,6 +223,8 @@ export interface EvalSummary {
   timestamp: string;
   totalTasks: number;
   passedTasks: number;
+  failedTasks: number;
+  infraErrors: number;
   successRatePct: number;
   constraintViolations: number;
   avgToolCalls: number;
@@ -222,7 +234,7 @@ export interface EvalSummary {
   avgTokensPerTask: number;
   totalCostUsd: number;
   avgCostUsdPerTask: number;
-  bySuite: Record<string, { total: number; passed: number; violations: number }>;
+  bySuite: Record<string, { total: number; passed: number; infraErrors: number; violations: number }>;
 }
 
 export function summarizeResults(
@@ -231,6 +243,8 @@ export function summarizeResults(
 ): EvalSummary {
   const totalTasks = results.length;
   const passedTasks = results.filter((r) => r.passed).length;
+  const failedTasks = totalTasks - passedTasks;
+  const infraErrors = results.filter((r) => r.isInfraError).length;
   const constraintViolations = results.reduce((s, r) => s + r.constraintViolations, 0);
   const totalTools = results.reduce((s, r) => s + r.toolCallCount, 0);
   const latencies = results.map((r) => r.latencyMs);
@@ -241,9 +255,10 @@ export function summarizeResults(
 
   const bySuite: EvalSummary["bySuite"] = {};
   for (const r of results) {
-    const bucket = bySuite[r.suite] ?? { total: 0, passed: 0, violations: 0 };
+    const bucket = bySuite[r.suite] ?? { total: 0, passed: 0, infraErrors: 0, violations: 0 };
     bucket.total += 1;
     if (r.passed) bucket.passed += 1;
+    if (r.isInfraError) bucket.infraErrors += 1;
     bucket.violations += r.constraintViolations;
     bySuite[r.suite] = bucket;
   }
@@ -256,6 +271,8 @@ export function summarizeResults(
     timestamp: new Date().toISOString(),
     totalTasks,
     passedTasks,
+    failedTasks,
+    infraErrors,
     successRatePct: totalTasks > 0 ? Number(((passedTasks / totalTasks) * 100).toFixed(1)) : 0,
     constraintViolations,
     avgToolCalls: totalTasks > 0 ? Number((totalTools / totalTasks).toFixed(2)) : 0,

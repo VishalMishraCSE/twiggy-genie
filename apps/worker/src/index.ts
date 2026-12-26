@@ -252,6 +252,15 @@ const CANCEL_ORDER_TOOL_DEF: StaticToolDef = {
 
 const MAX_AGENT_STEPS = 4;
 
+function estimateWorkersAiCost(modelId: string, inputTokens: number, outputTokens: number): { estimatedCostUsd: number; estimatedNeurons: number } {
+  const rates = modelId.includes("llama-3.3-70b")
+    ? { inUsd: 0.293, outUsd: 2.253, inNeurons: 26_668, outNeurons: 204_805 }
+    : { inUsd: 0.06, outUsd: 0.40, inNeurons: 5_500, outNeurons: 36_400 }; // @cf/zai-org/glm-4.7-flash
+  const estimatedCostUsd = Number(((inputTokens / 1e6) * rates.inUsd + (outputTokens / 1e6) * rates.outUsd).toFixed(6));
+  const estimatedNeurons = Number(((inputTokens / 1e6) * rates.inNeurons + (outputTokens / 1e6) * rates.outNeurons).toFixed(2));
+  return { estimatedCostUsd, estimatedNeurons };
+}
+
 async function runNativeWorkersAiLoop(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ai: any;
@@ -1382,6 +1391,9 @@ app.post("/api/chat", async (c) => {
         let reply = "";
         let usedProvider = llms[0]!.provider;
         let usedModel = llms[0]!.modelId;
+        let inputTokens = 0;
+        let outputTokens = 0;
+        let tokensEstimated = false;
         let lastErr: unknown;
 
         const nativeToolDefs = [
@@ -1403,6 +1415,9 @@ app.post("/api/chat", async (c) => {
             usedProvider = llm.provider;
             usedModel = llm.modelId;
             reply = "";
+            inputTokens = 0;
+            outputTokens = 0;
+            tokensEstimated = false;
             if (llm.provider === "cloudflare-workers-ai" && c.env.AI) {
               const out = await runNativeWorkersAiLoop({
                 ai: c.env.AI,
@@ -1414,6 +1429,13 @@ app.post("/api/chat", async (c) => {
                 executeTool: execTool,
               });
               reply = out.reply;
+              inputTokens = out.inputTokens;
+              outputTokens = out.outputTokens;
+              if (inputTokens === 0 && outputTokens === 0) {
+                inputTokens = Math.ceil((systemPrompt.length + text.length + history.map((h) => h.content).join("").length) / 4);
+                outputTokens = Math.ceil(reply.length / 4);
+                tokensEstimated = true;
+              }
               if (reply) send("token", { text: reply });
             } else {
               const st = streamText({
@@ -1427,6 +1449,9 @@ app.post("/api/chat", async (c) => {
                 reply += chunk;
                 send("token", { text: chunk });
               }
+              const u = await st.totalUsage;
+              inputTokens = u.inputTokens ?? 0;
+              outputTokens = u.outputTokens ?? 0;
             }
             lastErr = undefined;
             break;
@@ -1440,9 +1465,19 @@ app.post("/api/chat", async (c) => {
           reply = "Done checking with Twiggy — let me know what you'd like to do next.";
           send("token", { text: reply });
         }
+        const costMeta =
+          usedProvider === "cloudflare-workers-ai"
+            ? estimateWorkersAiCost(usedModel, inputTokens, outputTokens)
+            : { estimatedCostUsd: 0, estimatedNeurons: 0 };
         await finish(reply, trace, {
           provider: usedProvider,
           model: usedModel,
+          inputTokens,
+          outputTokens,
+          totalTokens: inputTokens + outputTokens,
+          tokensEstimated,
+          estimatedCostUsd: costMeta.estimatedCostUsd,
+          estimatedNeurons: costMeta.estimatedNeurons,
           latencyMs: Date.now() - turnStartMs,
         });
       } catch (err) {
