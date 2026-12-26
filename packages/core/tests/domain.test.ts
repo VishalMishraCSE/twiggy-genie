@@ -57,6 +57,16 @@ describe("pricing (integer paise)", () => {
     expect(below.totalPaise).toBe(199_920);
     expect(below.needsHighValueConfirmation).toBe(false);
 
+    // Subtotal 189476 -> pkg 1000 -> 5% half-up of 190476 = 9524 -> EXACTLY 200000 (₹2,000.00, NOT high-value)
+    const exact2000 = calculateOrderPricing([{ unitPricePaise: 189_476, quantity: 1 }]);
+    expect(exact2000.totalPaise).toBe(200_000);
+    expect(exact2000.needsHighValueConfirmation).toBe(false);
+
+    // Subtotal 189477 -> pkg 1000 -> 5% half-up of 190477 = 9524 -> 200001 (₹2,000.01, IS high-value)
+    const onePaisaOver = calculateOrderPricing([{ unitPricePaise: 189_477, quantity: 1 }]);
+    expect(onePaisaOver.totalPaise).toBe(200_001);
+    expect(onePaisaOver.needsHighValueConfirmation).toBe(true);
+
     // Exact rounding half-up: 5% of (10000 + 1000 + 10) = 550.5 -> 551
     const halfUp = calculateOrderPricing([{ unitPricePaise: 10_010, quantity: 1 }]);
     expect(halfUp.taxPaise).toBe(551);
