@@ -16,8 +16,8 @@ Chronological log of real eval runs, failures, root causes, fixes, and before/af
 
 ## Live LLM Eval (`40 dataset + 12 held-out + 8 Hinglish + 11 adversarial`)
 
-> **Pending API key.** No `GOOGLE_GENERATIVE_AI_API_KEY`, `GROQ_API_KEY`, or `OPENROUTER_API_KEY` was present in `.env` during Phase 4. Add a key to `.env` and run:
+> **Live multi-turn sweep not yet run.** Single-turn live Cloudflare Workers AI (`@cf/zai-org/glm-4.7-flash`) chat + MCP `search_restaurants` tool calling (`23 ms`) and Playwright Chromium E2E (`2/2`) are verified on production. To run the full multi-turn suite (`40` dataset + `12` held-out + `8` Hinglish + `11` adversarial):
 > ```bash
 > pnpm eval -- --mode=live --suite=all
 > ```
-> Then paste the generated `evals/reports/latest-live.md` table into `README.md` and document every real failure and fix here.
+> Then paste the generated `evals/reports/latest-live.md` table into `README.md` and document every real failure and fix here. (Note: Workers AI Free Plan has 10,000 Neurons/day; optional Gemini/Groq/OpenRouter keys are also supported.)

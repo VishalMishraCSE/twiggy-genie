@@ -148,12 +148,12 @@ Raw traces are written to `evals/reports/*.jsonl` and notes to [docs/EVAL_LOG.md
 
 *The "What I Reviewed or Changed" column is intentionally left blank for the project owner to complete.*
 
-| Phase | Tool Used | What It Generated | What I Reviewed or Changed |
+| Area | Tool Used | What It Generated | What I Reviewed or Changed |
 | --- | --- | --- | --- |
-| Phase 0 | Antigravity (Gemini) | Dataset audit, brief clarifications, `.agents/rules/project.md`, implementation plan | |
-| Phase 1 | Antigravity (Gemini) | Monorepo scaffold, CI + gitleaks, `packages/core` domain/guardrails, DB schema & seed | |
-| Phase 2 | Antigravity (Gemini) | Fastify server, auth/CSRF, `/api/eval/token`, commerce API, simulator, SSE, `/mcp` v2 | |
-| Phase 3 | Antigravity (Gemini) | Genie agent (MCP-client-only, FSM gate), Next.js 16 web app, Playwright E2E spec | |
-| Phase 4 | Antigravity (Gemini) | `@twiggy/evals` harness, deterministic grader, held-out/Hinglish/adversarial suites | |
-| Phase 5 | Antigravity (Gemini) | G2/G3, S1–S4 solvers & UI, Voice, Open-Meteo suggestions, demo scripts | |
-| Phase 6–7 | Antigravity (Gemini) | Clean-clone verification, `docs/WALKTHROUGH.md`, Cloudflare Workers + D1 + Workers AI deployment, same-origin proxy & live E2E | |
+| Design & Spec | AI coding assistant (Gemini) | Dataset audit, design clarifications, architecture plan | |
+| Core & Database | AI coding assistant (Gemini) | Monorepo scaffold, CI + gitleaks, `packages/core` domain/guardrails, DB schema & seed | |
+| Commerce API & MCP | AI coding assistant (Gemini) | Fastify server, auth/CSRF, `/api/eval/token`, commerce API, simulator, SSE, `/mcp` v2 | |
+| Genie Agent & Web UI | AI coding assistant (Gemini) | Genie agent (MCP-client-only, FSM gate), Next.js 16 web app, Playwright E2E spec | |
+| Evaluations | AI coding assistant (Gemini) | `@twiggy/evals` harness, deterministic grader, held-out/Hinglish/adversarial suites | |
+| Standout Features | AI coding assistant (Gemini) | G2/G3, S1–S4 solvers & UI, Voice, Open-Meteo suggestions, demo scripts | |
+| Deployment | AI coding assistant (Gemini) | Cloudflare Workers + D1 + Workers AI deployment, same-origin proxy, live E2E, docs | |

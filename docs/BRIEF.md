@@ -71,7 +71,7 @@ Walkthrough questions: why the confirmation id lives in code, how the agent deci
 - Live link must stay up until **31 Jan 2027**.
 - Public repo created after **21 Dec 2026, 12 AM**.
 
-## Approved Design Clarifications (from Phase 0 review)
+## Approved Design Decisions
 1. **Fee rules:** Dataset has no fee fields. Use delivery fee `₹30` (`3000` paise, free at subtotal `≥ ₹500`), packaging fee `₹10` (`1000` paise), GST `5%` on food + packaging (rounded half-up to nearest paisa). Budget checks compare **final payable total**.
 2. **Opening hours & clock:** `open = is_open && within open_hours (Asia/Kolkata, midnight wrap)` with injectable clock (`SIM_CLOCK_ISO` optional override for off-hours tests/demos).
 3. **ETA formula:** `ETA = prep_minutes + max(5, ceil(haversine_km * 1.3 / DELIVERY_SPEED_KMH * 60))` (`DELIVERY_SPEED_KMH = 25` default).

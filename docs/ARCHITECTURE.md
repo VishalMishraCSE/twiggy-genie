@@ -28,7 +28,7 @@ flowchart LR
 - `apps/web`: Next.js 16 + Tailwind v4 frontend built as a static export and fronted by `apps/web/worker/index.ts` (same-origin Service Binding proxy + Next.js 16 RSC path rewrite + dynamic shell routing).
 - `evals`: End-to-end eval harness over all 40 dataset intents + held-out paraphrases + Hinglish + adversarial suite.
 
-## Data Model (Phase 1)
+## Data Model
 
 All money is stored as **integer paise** (`100 paise = ₹1`). Exact dataset IDs (`R001`–`R120`, `D0001`–`D3000`) are preserved as primary keys.
 
@@ -43,12 +43,11 @@ All money is stored as **integer paise** (`100 paise = ₹1`). Exact dataset IDs
 - `orders`: id (UUID), user_id (FK cascade), restaurant_id (FK), status (`PLACED`/`ACCEPTED`/`PREPARING`/`OUT_FOR_DELIVERY`/`DELIVERED`/`CANCELLED`), subtotal_paise, delivery_fee_paise, packaging_fee_paise, tax_paise, total_paise, delivery_address, delivery_lat, delivery_lng, eta_minutes, delayed_extra_minutes, confirmation_token_hash (unique nullable for idempotent retry), next_transition_at, schedule_json (persisted simulator timestamps), cancelled_at, created_at, updated_at.
 - `order_items`: id (UUID), order_id (FK cascade), dish_id (FK), dish_name_snapshot, unit_price_paise, quantity, line_total_paise, safety_snapshot_json.
 - `order_events`: id (UUID), order_id (FK cascade), status, message, created_at (backs SSE reconnect with `Last-Event-ID`).
-- `conversations` & `messages` (Phase 3): structured conversation state (`fsm_state`, `constraints_json`, `pending_preview_id`, `pending_confirmation_id`).
-- `group_orders` & `group_participants` & `group_items` (Phase 5, S1): expiring share-link sessions.
+- `conversations` & `conversation_messages`: structured conversation state (`fsm_state`, `constraints_json`, `pending_confirmation_id`, `pending_cart_version`, `pending_total_paise`, `pending_needs_high_value`, `pending_needs_budget_ack`, `pending_preview_expires_at`).
+- `group_orders`, `group_participants`, & `group_items`: expiring share-link sessions for Safe Group Order (S1).
 
 ## Why Confirmation IDs and Guardrails Live in Code
 
-*(To be expanded in Phases 2–3 with implementation references.)*
 LLM prompts are probabilistic and vulnerable to prompt injection, context truncation, and instruction drift. Placing `checkDish(user, dish)`, budget enforcement, opening-hours checks, confirmation-token binding/consumption, and the Genie FSM gate in deterministic TypeScript ensures safety holds even if the model hallucinates or obeys an injected restaurant description.
 
 Note: On a remote MCP server, `acknowledge_high_value: true` forces a two-step tool protocol for orders `> ₹2,000`, and our first-party Genie UI enforces two distinct human confirmations in code — however, a server **cannot cryptographically prove** that an arbitrary third-party MCP client actually displayed the prompt to a human.
