@@ -3,7 +3,7 @@ import { z } from "zod";
 const BoolFlagSchema = z
   .string()
   .optional()
-  .transform((v) => v === "true" || v === "1");
+  .transform((v) => (v === undefined || v === "" ? true : v === "true" || v === "1"));
 
 const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1).optional(),

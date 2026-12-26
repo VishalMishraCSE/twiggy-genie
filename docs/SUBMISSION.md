@@ -14,5 +14,7 @@ Track evidence for every gate item. **Do not tick any box on assumption** — on
 - [x] **`docs/WALKTHROUGH.md` written in simple English** — Covers confirmation ID in code, ask-vs-act policy, real issues caught/fixed, and 3-line pitch draft.
 - [x] **Clean-clone setup verified** — Verified on commit `ee279a2` via fresh `git clone` into scratch dir: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (55/55 passed), and `eval:guards` (11/11 passed, 0 violations, p50 `109 ms` / p95 `275 ms`).
 - [ ] **Live LLM eval run (`pnpm eval -- --mode=live --suite=all`)** — *Pending LLM API key in `.env` (`code-guards` 11/11 already verified).*
-- [ ] **Live smoke test of deployed URLs (`/health`, `/api/eval/token`, `/mcp`, SSE)** — *Pending cloud deployment URLs.*
-- [ ] **Playwright E2E browser run (`apps/web/e2e/smoke.spec.ts`)** — *Spec authored; awaiting Chromium + live running server.*
+- [x] **Playwright E2E browser run (`apps/web/e2e/smoke.spec.ts`)** — Verified against live PGlite server + Next.js 16 production build in headless Chromium (`2 passed in 7.0s`: login, S3 `Why?`, G1 cart sync, S2 Meal Solver, S1 Group Order `DIET_BLOCKED`, MCP token create/revoke, mobile `390x844` zero overflow).
+- [x] **Local live smoke test (`/health`, `/ready`, `/api/eval/token`, `/mcp`)** — Verified HTTP `200` on all endpoints (`features` all `true`, `/mcp` `tools/list` `11786` bytes).
+- [x] **`pre-commit` gitleaks hook installed locally** — Installed at `.git\hooks\pre-commit`.
+- [ ] **Live cloud smoke test of deployed URLs (`/health`, `/api/eval/token`, `/mcp`, SSE)** — *Pending GitHub remote + Neon/Railway/Vercel account credentials.*
