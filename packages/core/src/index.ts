@@ -10,4 +10,7 @@ export * from "./guardrails/diet.js";
 export * from "./guardrails/budget.js";
 export * from "./guardrails/sanitize.js";
 export * from "./guardrails/check-dish.js";
+export * from "./guardrails/safety-receipt.js";
+export * from "./group/split.js";
+export * from "./solver/meal-solver.js";
 export * from "./schemas.js";

@@ -7,6 +7,8 @@ import { useAuth } from "./AuthProvider";
 const NAV_LINKS = [
   { href: "/", label: "Genie Chat" },
   { href: "/browse", label: "Browse" },
+  { href: "/solver", label: "Meal Solver" },
+  { href: "/group", label: "Group Order" },
   { href: "/orders", label: "Orders" },
   { href: "/profile", label: "Profile & MCP" },
 ];

@@ -347,3 +347,69 @@ export const conversationMessages = pgTable(
     ),
   ],
 );
+
+export const groupOrders = pgTable(
+  "group_orders",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    hostUserId: uuid("host_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    shareTokenHash: text("share_token_hash").notNull(),
+    restaurantId: text("restaurant_id").references(() => restaurants.id, {
+      onDelete: "set null",
+    }),
+    city: text("city").notNull(),
+    title: text("title").notNull().default("Group Order"),
+    status: text("status").notNull().default("open"), // open | placed | expired
+    placedOrderId: uuid("placed_order_id").references(() => orders.id, {
+      onDelete: "set null",
+    }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("group_orders_share_token_hash_unique").on(t.shareTokenHash),
+    index("group_orders_host_user_idx").on(t.hostUserId),
+    index("group_orders_expires_at_idx").on(t.expiresAt),
+  ],
+);
+
+export const groupParticipants = pgTable(
+  "group_participants",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    diet: dietEnum("diet").notNull(),
+    allergens: text("allergens").array().notNull().default(sql`ARRAY[]::text[]`),
+    spendingCapPaise: integer("spending_cap_paise"),
+    isHost: boolean("is_host").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("group_participants_group_id_idx").on(t.groupId)],
+);
+
+export const groupItems = pgTable(
+  "group_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: "cascade" }),
+    participantId: uuid("participant_id")
+      .notNull()
+      .references(() => groupParticipants.id, { onDelete: "cascade" }),
+    dishId: text("dish_id")
+      .notNull()
+      .references(() => dishes.id, { onDelete: "cascade" }),
+    quantity: integer("quantity").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("group_items_group_id_idx").on(t.groupId),
+    check("group_items_qty_positive_check", sql`${t.quantity} > 0`),
+  ],
+);

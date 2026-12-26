@@ -60,6 +60,12 @@ export default function BrowsePage() {
   const [menuName, setMenuName] = useState("");
   const [dishes, setDishes] = useState<MenuDish[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [whyNot, setWhyNot] = useState<{
+    dishName: string;
+    blockingCode: string | null;
+    checks: Array<{ rule: string; passed: boolean; message: string }>;
+    disclaimer: string;
+  } | null>(null);
 
   useEffect(() => {
     if (user && !city) setCity(user.city);
@@ -233,19 +239,65 @@ export default function BrowsePage() {
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  disabled={!d.safety.allowed}
-                  onClick={() => void addDish(d.id)}
-                  className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500"
-                >
-                  {d.safety.allowed ? "Add" : "Blocked"}
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await apiFetch<{
+                        dishName: string;
+                        blockingCode: string | null;
+                        checks: Array<{ rule: string; passed: boolean; message: string }>;
+                        disclaimer: string;
+                      }>(`/api/dishes/${d.id}/why-not`);
+                      setWhyNot(res);
+                    }}
+                    className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500"
+                  >
+                    Why?
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!d.safety.allowed}
+                    onClick={() => void addDish(d.id)}
+                    className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500"
+                  >
+                    {d.safety.allowed ? "Add" : "Blocked"}
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
         </div>
       </div>
+
+      {whyNot && (
+        <div
+          role="dialog"
+          aria-label="Safety receipt details"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-xs">
+            <div className="flex items-start justify-between">
+              <h3 className="text-sm font-bold text-white">Safety Receipt: {whyNot.dishName}</h3>
+              <button type="button" onClick={() => setWhyNot(null)} className="text-neutral-400 hover:text-white">✕</button>
+            </div>
+            <ul className="mt-3 space-y-2">
+              {whyNot.checks.map((c) => (
+                <li key={c.rule} className="flex items-start gap-2 rounded-lg bg-[#0f1115] p-2">
+                  <span className={c.passed ? "text-emerald-400" : "text-red-400"}>
+                    {c.passed ? "✓" : "✕"}
+                  </span>
+                  <span>
+                    <strong className="uppercase text-neutral-300">{c.rule}:</strong>{" "}
+                    <span className="text-neutral-200">{c.message}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-[10px] text-neutral-500">{whyNot.disclaimer}</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

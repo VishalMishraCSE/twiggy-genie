@@ -8,6 +8,7 @@ import {
   AddToCartInputSchema,
   CancelOrderInputSchema,
   CreateMcpTokenRequestSchema,
+  DietSchema,
   EvalTokenRequestSchema,
   EvalTokenResponseSchema,
   GetMenuInputSchema,
@@ -19,10 +20,14 @@ import {
   TwiggyDomainError,
   UpdateCartItemInputSchema,
   UpdateProfileRequestSchema,
+  buildSafetyReceiptLine,
+  calculateEtaMinutes,
   createErrorPayload,
   resolveClock,
+  rupeesToPaise,
+  solveGroupMeal,
 } from "@twiggy/core";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { runGenieTurn } from "./agent/genie.js";
@@ -76,6 +81,17 @@ import {
   trackOrderForUser,
   type OrderServiceDeps,
 } from "./services/orders.js";
+import {
+  addGroupOrderItem,
+  createGroupOrder,
+  feedAllGroup,
+  getGroupOrderView,
+  groupEventBus,
+  joinGroupOrder,
+  placeGroupOrderAsHost,
+} from "./services/group.js";
+import { getUsualOrdersForUser } from "./services/preferences.js";
+import { getContextualSuggestions } from "./services/suggestions.js";
 import { startSimulatorLoop } from "./services/simulator.js";
 
 import { sql } from "drizzle-orm";
@@ -791,6 +807,251 @@ export async function buildApp(options: BuildAppOptions) {
         reply.raw.end();
       }
     }
+  });
+
+  // --- G2: Preference Memory ("your usual from X?") ---
+  app.get("/api/preferences/usuals", async (request) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins, false);
+    const usuals = await getUsualOrdersForUser(db, auth.user, getNow());
+    return { usuals };
+  });
+
+  // --- S2: Deterministic Meal Solver ---
+  app.post("/api/solver", async (request) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins);
+    const body = z
+      .object({
+        maxBudgetRupees: z.number().finite().positive().nullable().optional(),
+        maxEtaMinutes: z.number().int().min(10).max(180).nullable().optional(),
+        diners: z
+          .array(
+            z.object({
+              label: z.string().trim().min(1).max(60),
+              diet: DietSchema,
+              allergens: z.array(z.string()).default([]),
+              spendingCapRupees: z.number().finite().positive().nullable().optional(),
+            }),
+          )
+          .min(1)
+          .max(12),
+      })
+      .parse(request.body);
+
+    const restaurants = await db
+      .select()
+      .from(schema.restaurants)
+      .where(eq(schema.restaurants.city, auth.user.city));
+    const restIds = restaurants.map((r) => r.id);
+    const dishRows =
+      restIds.length > 0
+        ? await db.select().from(schema.dishes).where(inArray(schema.dishes.restaurantId, restIds))
+        : [];
+    const byRest = new Map<string, typeof dishRows>();
+    for (const d of dishRows) {
+      const list = byRest.get(d.restaurantId) ?? [];
+      list.push(d);
+      byRest.set(d.restaurantId, list);
+    }
+
+    return solveGroupMeal({
+      diners: body.diners.map((d, idx) => ({
+        id: `d-${idx + 1}`,
+        label: d.label,
+        diet: d.diet,
+        allergens: d.allergens,
+        spendingCapPaise:
+          d.spendingCapRupees !== undefined && d.spendingCapRupees !== null
+            ? rupeesToPaise(d.spendingCapRupees)
+            : null,
+      })),
+      restaurants,
+      dishesByRestaurant: byRest,
+      userLocation: { lat: auth.user.lat, lng: auth.user.lng },
+      maxBudgetPaise:
+        body.maxBudgetRupees !== undefined && body.maxBudgetRupees !== null
+          ? rupeesToPaise(body.maxBudgetRupees)
+          : null,
+      maxEtaMinutes: body.maxEtaMinutes ?? null,
+      now: getNow(),
+      etaOptions: orderDeps.etaOptions,
+      maxSolutions: 3,
+    });
+  });
+
+  // --- S3: Safety Receipt & "Why not this dish?" ---
+  app.get("/api/cart/safety-receipt", async (request) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins, false);
+    const cart = await viewCartForUser(orderDeps, auth.user);
+    if (!cart.restaurant || cart.items.length === 0) {
+      return { lines: [], disclaimer: "Based on the restaurant's listed ingredients; cross-contamination cannot be ruled out." };
+    }
+    const [rest] = await db
+      .select()
+      .from(schema.restaurants)
+      .where(eq(schema.restaurants.id, cart.restaurant.id))
+      .limit(1);
+    const dishIds = cart.items.map((i) => i.dishId);
+    const dishRows = await db.select().from(schema.dishes).where(inArray(schema.dishes.id, dishIds));
+    const dishMap = new Map(dishRows.map((d) => [d.id, d]));
+
+    const lines = cart.items
+      .map((item) => {
+        const dish = dishMap.get(item.dishId);
+        if (!dish || !rest) return null;
+        return buildSafetyReceiptLine({
+          user: auth.user,
+          dish,
+          restaurant: rest,
+          quantity: item.quantity,
+          etaMinutes: cart.restaurant!.etaMinutes ?? 0,
+          orderTotalPaise: cart.pricing.totalPaise,
+          now: getNow(),
+        });
+      })
+      .filter(Boolean);
+
+    return {
+      restaurantName: cart.restaurant.name,
+      totalPaise: cart.pricing.totalPaise,
+      lines,
+      disclaimer: "Based on the restaurant's listed ingredients; cross-contamination cannot be ruled out.",
+    };
+  });
+
+  app.get("/api/dishes/:dishId/why-not", async (request) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins, false);
+    const { dishId } = z.object({ dishId: z.string().min(1) }).parse(request.params);
+    const [dish] = await db.select().from(schema.dishes).where(eq(schema.dishes.id, dishId)).limit(1);
+    if (!dish) {
+      throw new TwiggyDomainError("DISH_NOT_FOUND", `Dish "${dishId}" not found.`, "Check the dish ID.");
+    }
+    const [rest] = await db
+      .select()
+      .from(schema.restaurants)
+      .where(eq(schema.restaurants.id, dish.restaurantId))
+      .limit(1);
+    if (!rest) {
+      throw new TwiggyDomainError("RESTAURANT_NOT_FOUND", "Restaurant not found.", "Try another dish.");
+    }
+    const etaMinutes = calculateEtaMinutes(
+      dish.prepMinutes,
+      { lat: rest.lat, lng: rest.lng },
+      { lat: auth.user.lat, lng: auth.user.lng },
+      orderDeps.etaOptions,
+    );
+    return buildSafetyReceiptLine({
+      user: auth.user,
+      dish,
+      restaurant: rest,
+      quantity: 1,
+      etaMinutes,
+      orderTotalPaise: dish.pricePaise,
+      now: getNow(),
+    });
+  });
+
+  // --- Bonus: Time-of-day & Open-Meteo Weather Suggestions (fails silently) ---
+  app.get("/api/suggestions", async (request) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins, false);
+    return getContextualSuggestions(auth.user.city, getNow());
+  });
+
+  // --- S1: Safe Group Order (expiring share link, guest-level guardrails, exact paise split) ---
+  app.post("/api/groups", async (request, reply) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins);
+    const body = z
+      .object({
+        title: z.string().trim().max(80).optional(),
+        expiresInMinutes: z.number().int().min(5).max(240).optional(),
+      })
+      .parse(request.body ?? {});
+    const created = await createGroupOrder(db, auth.user, body, getNow());
+    return reply.status(201).send(created);
+  });
+
+  app.get("/api/groups/:token", async (request) => {
+    const { token } = z.object({ token: z.string().min(8) }).parse(request.params);
+    return getGroupOrderView(db, token, getNow());
+  });
+
+  app.post("/api/groups/:token/participants", async (request, reply) => {
+    const { token } = z.object({ token: z.string().min(8) }).parse(request.params);
+    const body = z
+      .object({
+        name: z.string().trim().min(1).max(60),
+        diet: DietSchema,
+        allergens: z.array(z.string()).default([]),
+        spendingCapRupees: z.number().finite().positive().nullable().optional(),
+      })
+      .parse(request.body);
+    const res = await joinGroupOrder(db, token, body, getNow());
+    return reply.status(201).send(res);
+  });
+
+  app.post("/api/groups/:token/items", async (request) => {
+    const { token } = z.object({ token: z.string().min(8) }).parse(request.params);
+    const body = z
+      .object({
+        participantId: z.string().uuid(),
+        dishId: z.string().min(1),
+        quantity: z.number().int().min(1).max(20).default(1),
+      })
+      .parse(request.body);
+    return addGroupOrderItem(db, token, body, getNow());
+  });
+
+  app.post("/api/groups/:token/feed-all", async (request) => {
+    const { token } = z.object({ token: z.string().min(8) }).parse(request.params);
+    const body = z
+      .object({
+        maxTotalRupees: z.number().finite().positive().optional(),
+        maxEtaMinutes: z.number().int().min(10).max(180).optional(),
+      })
+      .parse(request.body ?? {});
+    return feedAllGroup(db, token, body, getNow());
+  });
+
+  app.post("/api/groups/:token/place", async (request, reply) => {
+    const auth = await requireAuthenticatedUser(db, request, getNow(), allowedOrigins);
+    const { token } = z.object({ token: z.string().min(8) }).parse(request.params);
+    const body = z
+      .object({ acknowledgeHighValue: z.boolean().default(false) })
+      .parse(request.body ?? {});
+    const placed = await placeGroupOrderAsHost(
+      orderDeps,
+      auth.user,
+      token,
+      body.acknowledgeHighValue,
+    );
+    return reply.status(201).send(placed);
+  });
+
+  app.get("/api/groups/:token/events", async (request, reply) => {
+    const { token } = z.object({ token: z.string().min(8) }).parse(request.params);
+    const view = await getGroupOrderView(db, token, getNow());
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    const listener = (ev: unknown) => {
+      if (!reply.raw.writableEnded) {
+        reply.raw.write(`event: group_update\ndata: ${JSON.stringify(ev)}\n\n`);
+      }
+    };
+    groupEventBus.on(`group:${view.groupId}`, listener);
+    const heartbeat = setInterval(() => {
+      if (!reply.raw.writableEnded) reply.raw.write(": keepalive\n\n");
+    }, 15_000);
+    heartbeat.unref?.();
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      groupEventBus.off(`group:${view.groupId}`, listener);
+    };
+    request.raw.on("close", cleanup);
+    request.raw.on("error", cleanup);
   });
 
   // --- REQUIRED CONTRACT: /mcp (stateless Streamable HTTP, spec 2026-07-28 + 2025 fallback) ---

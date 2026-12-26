@@ -111,6 +111,26 @@ export default function OrderDetailPage() {
         )}
 
         <div className="mt-5 flex flex-wrap gap-2">
+          {order.status !== "DELIVERED" && order.status !== "CANCELLED" && (
+            <button
+              type="button"
+              onClick={async () => {
+                setError(null);
+                try {
+                  const updated = await apiFetch<OrderDetail>(`/api/orders/${order.id}/demo-delay`, {
+                    method: "POST",
+                    body: JSON.stringify({ delayMinutes: 20 }),
+                  });
+                  setOrder(updated);
+                } catch (err) {
+                  setError(err instanceof ApiClientError ? err.message : "Could not simulate delay.");
+                }
+              }}
+              className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+            >
+              Demo: Delay +20 min (S4)
+            </button>
+          )}
           {order.canCancel && (
             <button
               type="button"
@@ -121,6 +141,37 @@ export default function OrderDetailPage() {
             </button>
           )}
         </div>
+
+        {/* S4: Proactive Late Order Rescue banner (never cancels without explicit click) */}
+        {order.delayedExtraMinutes > 0 && order.status !== "DELIVERED" && order.status !== "CANCELLED" && (
+          <div
+            role="status"
+            className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-100"
+          >
+            <p className="font-semibold">Genie Rescue: Your order is running {order.delayedExtraMinutes} min late.</p>
+            <p className="mt-1 text-amber-200/90">
+              Updated ETA: ~{order.etaMinutes} min. Nothing will be cancelled or reordered unless you explicitly choose below.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <span className="rounded-lg bg-black/30 px-3 py-1.5 text-emerald-300">
+                Option 1: Keep waiting (no action needed)
+              </span>
+              {order.canCancel ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCancel()}
+                  className="rounded-lg bg-red-500/20 px-3 py-1.5 font-semibold text-red-200 hover:bg-red-500/30"
+                >
+                  Option 2: Confirm Cancel
+                </button>
+              ) : (
+                <span className="rounded-lg bg-black/30 px-3 py-1.5 text-neutral-400">
+                  Cancellation unavailable in {order.status}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

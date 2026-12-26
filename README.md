@@ -2,7 +2,7 @@
 
 AI-powered food ordering platform with a Commerce API, stateless Streamable HTTP MCP server (`/mcp`), and Genie — a guardrail-enforced ordering agent that operates exclusively over `/mcp`.
 
-> Status: **Phase 4 complete** (Eval harness, deterministic DB/trace grader, 40 dataset + 12 held-out + 8 Hinglish + 11 adversarial suites ready; `code-guards` eval verified 11/11 with 0 violations; live LLM run pending API key in `.env`). Standout/bonus features (**S1–S4, G2, Hinglish, Voice, Weather**) come in Phase 5.
+> Status: **Phase 5 complete** (M1–M5, G1–G3, S1–S4, Hinglish, Voice, Weather suggestions all built & tested; live LLM evals, Playwright execution, and cloud deployment come in Phase 6).
 
 ## Repository Layout
 
@@ -109,13 +109,13 @@ npx @modelcontextprotocol/inspector
 | M5 | Guardrails in code (`checkDish`, fail-closed) | working (core + MCP + agent + adversarial tests) | `guardrails.test.ts`, `mcp-adversarial.test.ts`, `agent-mcp.test.ts` |
 | M6 | Evals (`pnpm eval`, 40 intents + held-out + Hinglish + adversarial) | partial (`eval:guards` 11/11 verified; live LLM run pending API key in `.env`) | `pnpm --filter @twiggy/evals run eval:guards` / `pnpm eval` |
 | G1 | Streaming + tool-call trace + live cart | working (built; Playwright spec authored, awaiting browser run) | `/` |
-| G2 | Preference memory | not built (Phase 5) | — |
-| G3 | Live order tracking (SSE + reconnect) | working (SSE backend + UI reconnect indicator) | `/orders/[id]` |
-| S1 | Safe Group Order | not built (Phase 5) | — |
-| S2 | Meal Solver | not built (Phase 5) | — |
-| S3 | Safety Receipt | not built (Phase 5) | — |
-| S4 | Late Order Rescue | partial (backend `demo-delay` endpoint; Genie rescue UX in Phase 5) | `POST /api/orders/:id/demo-delay` |
-| Bonus | Hinglish, Voice, Time/Weather suggestions | not built (Phase 5) | — |
+| G2 | Preference memory (`FEATURE_PREFERENCE_MEMORY`) | working (re-checks diet/allergens/open status + UI chips) | `/` & `GET /api/preferences/usuals` |
+| G3 | Live order tracking (`FEATURE_LIVE_TRACKING_SSE`) | working (SSE + `Last-Event-ID` replay + reconnect indicator) | `/orders/[id]` |
+| S1 | Safe Group Order (`FEATURE_GROUP_ORDER`) | working (per-person checks, feed-all, exact paise split, expiry purge) | `/group` ([demo script](docs/DEMO_SCRIPTS.md)) |
+| S2 | Meal Solver (`FEATURE_MEAL_SOLVER`) | working (deterministic search, payable budget, latency reported) | `/solver` ([demo script](docs/DEMO_SCRIPTS.md)) |
+| S3 | Safety Receipt (`FEATURE_SAFETY_RECEIPT`) | working (`Why?` modal, per-line checks, non-guarantee disclaimer) | `/browse` ([demo script](docs/DEMO_SCRIPTS.md)) |
+| S4 | Late Order Rescue (`FEATURE_LATE_RESCUE`) | working (demo delay → SSE → rescue banner; no auto-cancel) | `/orders/[id]` ([demo script](docs/DEMO_SCRIPTS.md)) |
+| Bonus | Hinglish (`FEATURE_HINGLISH`), Voice (`FEATURE_VOICE`), Weather (`FEATURE_WEATHER_SUGGESTIONS`) | working (Hinglish parser + eval suite; Web Speech w/ spoken-yes review bar; Open-Meteo silent fail) | `/`, `evals/src/hinglish.json` |
 
 ## Eval Results
 
@@ -140,3 +140,4 @@ Updated every phase. *The "What I reviewed or changed" column is intentionally l
 | Phase 2 | Antigravity (Gemini) | Fastify server, auth/CSRF/tokens, `/api/eval/token`, commerce API, persisted simulator, SSE endpoint, stateless `/mcp` v2 (10 tools + 2025 fallback), contract/isolation/commerce/adversarial tests | |
 | Phase 3 | Antigravity (Gemini) | Genie agent (Vercel AI SDK v7, MCP-client-only HTTP `/mcp`, FSM gate, Hinglish/English confirmation parser, tighten-only constraints), `conversations` migration, `POST /api/chat` SSE, Next.js 16 + Tailwind v4 web app (`/` **G1**, `/login`, `/signup`, `/browse`, `/orders`, `/orders/[id]`, `/profile`), Playwright smoke spec, unit/MCP agent tests | |
 | Phase 4 | Antigravity (Gemini) | `@twiggy/evals` harness (`run.ts`, deterministic `grader.ts`, `heldout.json`, `hinglish.json`, `adversarial.json`, `grader.test.ts`), real `code-guards` eval run (`11/11`, 0 violations), `docs/EVAL_LOG.md` | |
+| Phase 5 | Antigravity (Gemini) | Pure core solvers (`safety-receipt.ts`, `group/split.ts`, `solver/meal-solver.ts`), `group_*` Drizzle migration (`0002_thick_triton.sql`), G2/G3/S1–S4/Open-Meteo APIs, web pages (`/solver`, `/group`, `/group/[token]`, `VoiceControls`, S3 modal, S4 rescue banner, G2/weather chips), `docs/DEMO_SCRIPTS.md`, `standout.test.ts` + `phase5-features.test.ts` | |

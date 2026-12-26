@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { CartPanel } from "@/components/CartPanel";
 import { ToolTrace } from "@/components/ToolTrace";
+import { VoiceControls } from "@/components/VoiceControls";
 import { API_BASE_URL, ApiClientError, apiFetch, getCsrfHeader } from "@/lib/api";
 import type { CartView, ChatMessageView, ToolTraceEntry } from "@/lib/types";
 
@@ -27,6 +28,8 @@ export default function GenieChatPage() {
   const [streaming, setStreaming] = useState(false);
   const [liveTrace, setLiveTrace] = useState<ToolTraceEntry[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [contextChips, setContextChips] = useState<Array<{ label: string; prompt: string }>>([]);
+  const [usuals, setUsuals] = useState<Array<{ restaurantId: string; restaurantName: string; allSafeNow: boolean }>>([]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const loadCart = useCallback(async () => {
@@ -41,7 +44,14 @@ export default function GenieChatPage() {
 
   useEffect(() => {
     void loadCart();
-  }, [loadCart]);
+    if (!user) return;
+    void apiFetch<{ suggestions: Array<{ label: string; prompt: string }> }>("/api/suggestions")
+      .then((r) => setContextChips(r.suggestions))
+      .catch(() => {});
+    void apiFetch<{ usuals: Array<{ restaurantId: string; restaurantName: string; allSafeNow: boolean }> }>("/api/preferences/usuals")
+      .then((r) => setUsuals(r.usuals))
+      .catch(() => {});
+  }, [loadCart, user]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -269,14 +279,25 @@ export default function GenieChatPage() {
                   : ""}
               </p>
               <div className="mx-auto mt-5 flex max-w-xl flex-wrap justify-center gap-2">
-                {QUICK_PROMPTS.map((prompt) => (
+                {usuals.map((u) => (
                   <button
-                    key={prompt}
+                    key={u.restaurantId}
                     type="button"
-                    onClick={() => void sendMessage(prompt)}
+                    disabled={!u.allSafeNow}
+                    onClick={() => void sendMessage(`Show my usual from ${u.restaurantName} (${u.restaurantId}) and preview it`)}
+                    className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50"
+                  >
+                    {u.allSafeNow ? `Your usual from ${u.restaurantName}?` : `${u.restaurantName} usual blocked/closed`}
+                  </button>
+                ))}
+                {(contextChips.length > 0 ? contextChips : QUICK_PROMPTS.map((p) => ({ label: p, prompt: p }))).map((chip) => (
+                  <button
+                    key={chip.prompt}
+                    type="button"
+                    onClick={() => void sendMessage(chip.prompt)}
                     className="rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-neutral-200 transition hover:border-[var(--accent)] hover:text-white"
                   >
-                    {prompt}
+                    {chip.label}
                   </button>
                 ))}
               </div>
@@ -350,33 +371,39 @@ export default function GenieChatPage() {
           <div ref={bottomRef} />
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void sendMessage(input);
-          }}
-          className="flex gap-2 border-t border-[var(--border)] p-3"
-        >
-          <label htmlFor="genie-input" className="sr-only">
-            Message Genie
-          </label>
-          <input
-            id="genie-input"
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="e.g. spicy veg under ₹300, or 'kuch teekha 300 ke andar'..."
-            disabled={streaming}
-            className="flex-1 rounded-xl border border-[var(--border)] bg-[#0f1115] px-4 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+        <div className="border-t border-[var(--border)] p-3 space-y-2">
+          <VoiceControls
+            onTranscriptReady={(t) => void sendMessage(t)}
+            lastAssistantReply={messages.filter((m) => m.role === "assistant").at(-1)?.content}
           />
-          <button
-            type="submit"
-            disabled={streaming || !input.trim()}
-            className="rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendMessage(input);
+            }}
+            className="flex gap-2"
           >
-            {streaming ? "…" : "Send"}
-          </button>
-        </form>
+            <label htmlFor="genie-input" className="sr-only">
+              Message Genie
+            </label>
+            <input
+              id="genie-input"
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="e.g. spicy veg under ₹300, or 'kuch teekha 300 ke andar'..."
+              disabled={streaming}
+              className="flex-1 rounded-xl border border-[var(--border)] bg-[#0f1115] px-4 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={streaming || !input.trim()}
+              className="rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            >
+              {streaming ? "…" : "Send"}
+            </button>
+          </form>
+        </div>
       </section>
 
       {/* Live Cart Panel */}
