@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { AuthBackdrop } from "@/components/AuthBackdrop";
 import { useAuth } from "@/components/AuthProvider";
 import { IconEye } from "@/components/Icons";
 import { ApiClientError, apiFetch } from "@/lib/api";
@@ -45,8 +46,9 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="mx-auto max-w-md py-10">
-      <div className="hero-wave-bg rounded-2xl border border-[var(--border-strong)] p-6 shadow-[var(--shadow-ticket)]">
+    <AuthBackdrop>
+      <div className="mx-auto w-full max-w-md">
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/82 p-6 shadow-[var(--shadow-ticket)] backdrop-blur-xl">
         <h1 className="font-display text-2xl font-bold text-[var(--text)]">Log in to Twiggy Genie</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           New here?{" "}
@@ -139,7 +141,8 @@ export default function LoginPage() {
             ))}
           </div>
         </div>
+        </div>
       </div>
-    </div>
+    </AuthBackdrop>
   );
 }

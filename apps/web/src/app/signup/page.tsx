@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { AuthBackdrop } from "@/components/AuthBackdrop";
 import { useAuth } from "@/components/AuthProvider";
 import { IconEye } from "@/components/Icons";
 import { ApiClientError, apiFetch } from "@/lib/api";
@@ -60,8 +61,9 @@ export default function SignupPage() {
   };
 
   return (
-    <div className="mx-auto max-w-lg py-8">
-      <div className="hero-wave-bg rounded-2xl border border-[var(--border-strong)] p-6 shadow-[var(--shadow-ticket)]">
+    <AuthBackdrop>
+      <div className="mx-auto w-full max-w-lg">
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/84 p-6 shadow-[var(--shadow-ticket)] backdrop-blur-xl">
         <h1 className="font-display text-2xl font-bold text-[var(--text)]">Create your Twiggy account</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           Already registered?{" "}
@@ -239,7 +241,8 @@ export default function SignupPage() {
             {busy ? "Creating account…" : "Sign up"}
           </button>
         </form>
+        </div>
       </div>
-    </div>
+    </AuthBackdrop>
   );
 }
