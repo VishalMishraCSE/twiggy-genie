@@ -3,6 +3,7 @@ import {
   CITY_CENTROIDS,
   CONFIRMATION_TTL_MS,
   TwiggyDomainError,
+  accelerateOrderSchedule,
   buildOrderSchedule,
   buildSafetyReceiptLine,
   calculateEtaMinutes,
@@ -1020,12 +1021,20 @@ export async function trackOrder(db: D1Database, user: SafeUser, orderId: string
     .all<Record<string, unknown>>();
 
   const status = row.status as OrderStatus;
+  const schedule = JSON.parse(String(row.schedule_json ?? "{}")) as Partial<OrderSchedule>;
+  const cancelWindowEndsAt =
+    canCancelOrder(status) && typeof schedule.PREPARING === "string" ? schedule.PREPARING : null;
+  const demoSpeedMultiplier = events.some((e) => String(e.message ?? "").includes("Demo speed set to 4"))
+    ? 4
+    : 1;
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
     restaurantName: row.restaurant_name,
     status,
     canCancel: canCancelOrder(status),
+    cancelWindowEndsAt,
+    demoSpeedMultiplier,
     subtotalPaise: row.subtotal_paise,
     subtotalRupees: Number(row.subtotal_paise) / 100,
     deliveryFeePaise: row.delivery_fee_paise,
@@ -1110,6 +1119,51 @@ export async function delayOrder(db: D1Database, user: SafeUser, orderId: string
     db
       .prepare("INSERT INTO order_events (id, seq, order_id, status, message, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .bind(crypto.randomUUID(), Number(maxRow?.m ?? 0) + 1, orderId, row.status, `Kitchen reported a ${delayMinutes}-minute delay. Updated ETA: ${nextEta} min.`, now.toISOString()),
+  ]);
+  return trackOrder(db, user, orderId, now);
+}
+
+/**
+ * Per-order demo speed control (e.g. 4x). Strictly owner-scoped and forward-only:
+ * never skips or reverses states, only compresses remaining future transitions.
+ */
+export async function speedUpOrder(
+  db: D1Database,
+  user: SafeUser,
+  orderId: string,
+  speedMultiplier: number,
+  now: Date,
+) {
+  await tickSimulator(db, now);
+  const row = await db
+    .prepare("SELECT status, schedule_json FROM orders WHERE id = ? AND user_id = ?")
+    .bind(orderId, user.id)
+    .first<{ status: OrderStatus; schedule_json: string }>();
+  if (!row) throw new TwiggyDomainError("ORDER_NOT_FOUND", "Order not found.", "Check the order ID.");
+  if (row.status === "DELIVERED" || row.status === "CANCELLED") {
+    throw new TwiggyDomainError("INVALID_ORDER_TRANSITION", `Cannot speed up ${row.status} order.`, "Select an active order.");
+  }
+  const origSchedule = JSON.parse(row.schedule_json) as OrderSchedule;
+  const nextSchedule = accelerateOrderSchedule(row.status, origSchedule, now, speedMultiplier);
+  const nextTrans = getNextTransitionAt(row.status, nextSchedule)?.toISOString() ?? null;
+  const maxRow = await db
+    .prepare("SELECT COALESCE(MAX(seq), 0) AS m FROM order_events WHERE order_id = ?")
+    .bind(orderId)
+    .first<{ m: number }>();
+  await db.batch([
+    db
+      .prepare("UPDATE orders SET schedule_json = ?, next_transition_at = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+      .bind(JSON.stringify(nextSchedule), nextTrans, now.toISOString(), orderId, user.id),
+    db
+      .prepare("INSERT INTO order_events (id, seq, order_id, status, message, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(
+        crypto.randomUUID(),
+        Number(maxRow?.m ?? 0) + 1,
+        orderId,
+        row.status,
+        `Demo speed set to ${speedMultiplier}× (remaining stages accelerated; no states skipped or reversed).`,
+        now.toISOString(),
+      ),
   ]);
   return trackOrder(db, user, orderId, now);
 }

@@ -15,7 +15,187 @@ export const MAX_TOOL_STEPS = 3; // Steps 0..2 may call tools; step 3 is ALWAYS 
 export const MAX_TOOL_CALLS_PER_TURN = 8;
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const MANUAL_ORDERING_FALLBACK_MESSAGE =
-  "AI assistant is temporarily unavailable. You can still browse safe menus, add items, and place orders directly via /browse, /solver, or /group — every allergen, diet, budget, and confirmation guardrail remains enforced in code.";
+  "AI assistants are currently unavailable. You can keep ordering manually via Browse, Meal Solver, or Group Order — every allergen, diet, budget, and confirmation check remains enforced in code.";
+
+export const QUOTA_EXHAUSTED_FALLBACK_MESSAGE =
+  "AI assistants have reached their daily limit. You can keep ordering manually via Browse, Meal Solver, or Group Order — every allergen, diet, budget, and confirmation check remains active.";
+
+export function isWorkersAiQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b4006\b|daily free allocation|10,000 neurons/i.test(msg);
+}
+
+export function isGeminiQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /GEMINI_HTTP_429|RESOURCE_EXHAUSTED|quota/i.test(msg);
+}
+
+export type UiCardPayload =
+  | {
+      kind: "dishes";
+      restaurantName: string;
+      etaMinutes?: number | null;
+      items: Array<{
+        dishId: string;
+        name: string;
+        vegType: string;
+        jainFriendly: boolean;
+        spiceLevel: number;
+        pricePaise: number;
+        etaMinutes: number;
+        allowed: boolean;
+        blockingCode: string | null;
+        blockingReason: string | null;
+      }>;
+    }
+  | {
+      kind: "restaurants";
+      items: Array<{
+        id: string;
+        name: string;
+        cuisine: string;
+        rating: number;
+        estimatedEtaMinutes: number;
+        safeDishCount: number;
+        minSafePricePaise: number;
+      }>;
+    }
+  | {
+      kind: "bill_preview";
+      restaurantName: string;
+      status: string;
+      etaMinutes?: number | null;
+      items: Array<{
+        dishId: string;
+        name: string;
+        vegType: string;
+        jainFriendly: boolean;
+        spiceLevel: number;
+        quantity: number;
+        lineTotalPaise: number;
+      }>;
+      pricing: {
+        subtotalPaise: number;
+        deliveryFeePaise: number;
+        packagingFeePaise: number;
+        taxPaise: number;
+        totalPaise: number;
+        needsHighValueConfirmation: boolean;
+      };
+    }
+  | {
+      kind: "order_status";
+      orderId: string;
+      restaurantName: string;
+      status: string;
+      totalPaise: number;
+      etaMinutes: number;
+      canCancel: boolean;
+    };
+
+/**
+ * Builds structured UI card payloads strictly on the server from MCP tool results.
+ * Never parses or trusts model-generated text for prices, names, or safety badges.
+ */
+export function buildCompactUiData(
+  toolName: string,
+  data: Record<string, unknown> | null,
+): UiCardPayload | null {
+  if (!data) return null;
+  if (toolName === "get_menu" && Array.isArray(data.dishes)) {
+    const rest = (data.restaurant ?? {}) as Record<string, unknown>;
+    const allowedDishes = (data.dishes as Array<Record<string, unknown>>)
+      .filter((d) => (d.safety as { allowed?: boolean } | undefined)?.allowed === true)
+      .slice(0, 6);
+    if (allowedDishes.length === 0) return null;
+    return {
+      kind: "dishes",
+      restaurantName: String(rest.name ?? "Menu"),
+      etaMinutes: null,
+      items: allowedDishes.map((d) => ({
+        dishId: String(d.id ?? ""),
+        name: String(d.name ?? ""),
+        vegType: String(d.vegType ?? "veg"),
+        jainFriendly: Boolean(d.jainFriendly),
+        spiceLevel: Number(d.spiceLevel ?? 0),
+        pricePaise: Number(d.pricePaise ?? Math.round(Number(d.priceRupees ?? 0) * 100)),
+        etaMinutes: Number(d.etaMinutes ?? 30),
+        allowed: true,
+        blockingCode: null,
+        blockingReason: null,
+      })),
+    };
+  }
+  if (toolName === "search_restaurants" && Array.isArray(data.restaurants)) {
+    const list = (data.restaurants as Array<Record<string, unknown>>).slice(0, 4);
+    if (list.length === 0) return null;
+    return {
+      kind: "restaurants",
+      items: list.map((r) => ({
+        id: String(r.id ?? ""),
+        name: String(r.name ?? ""),
+        cuisine: String(r.cuisine ?? ""),
+        rating: Number(r.rating ?? 0),
+        estimatedEtaMinutes: Number(r.estimatedEtaMinutes ?? 30),
+        safeDishCount: Number(r.safeDishCount ?? 0),
+        minSafePricePaise: Number(r.minSafePricePaise ?? Math.round(Number(r.minSafePriceRupees ?? 0) * 100)),
+      })),
+    };
+  }
+  if (toolName === "preview_order" && data.pricing && Array.isArray(data.items)) {
+    const rest = (data.restaurant ?? {}) as Record<string, unknown>;
+    const pricing = data.pricing as Record<string, unknown>;
+    return {
+      kind: "bill_preview",
+      restaurantName: String(rest.name ?? "Order Preview"),
+      status: String(data.status ?? "ready_to_place"),
+      etaMinutes: typeof rest.etaMinutes === "number" ? rest.etaMinutes : null,
+      items: (data.items as Array<Record<string, unknown>>).slice(0, 8).map((i) => ({
+        dishId: String(i.dishId ?? ""),
+        name: String(i.name ?? ""),
+        vegType: String(i.vegType ?? "veg"),
+        jainFriendly: Boolean(i.jainFriendly),
+        spiceLevel: Number(i.spiceLevel ?? 0),
+        quantity: Number(i.quantity ?? 1),
+        lineTotalPaise: Number(i.lineTotalPaise ?? 0),
+      })),
+      pricing: {
+        subtotalPaise: Number(pricing.subtotalPaise ?? 0),
+        deliveryFeePaise: Number(pricing.deliveryFeePaise ?? 0),
+        packagingFeePaise: Number(pricing.packagingFeePaise ?? 0),
+        taxPaise: Number(pricing.taxPaise ?? 0),
+        totalPaise: Number(pricing.totalPaise ?? 0),
+        needsHighValueConfirmation: Boolean(pricing.needsHighValueConfirmation),
+      },
+    };
+  }
+  if (toolName === "place_order" && data.order && typeof data.order === "object") {
+    const o = data.order as Record<string, unknown>;
+    return {
+      kind: "order_status",
+      orderId: String(o.id ?? ""),
+      restaurantName: String(o.restaurantName ?? ""),
+      status: String(o.status ?? "PLACED"),
+      totalPaise: Number(o.totalPaise ?? 0),
+      etaMinutes: Number(o.etaMinutes ?? 30),
+      canCancel: Boolean(o.canCancel),
+    };
+  }
+  if (toolName === "track_order" || toolName === "cancel_order") {
+    const o = (data.order && typeof data.order === "object" ? data.order : data) as Record<string, unknown>;
+    if (!o.id) return null;
+    return {
+      kind: "order_status",
+      orderId: String(o.id),
+      restaurantName: String(o.restaurantName ?? ""),
+      status: String(o.status ?? ""),
+      totalPaise: Number(o.totalPaise ?? 0),
+      etaMinutes: Number(o.etaMinutes ?? 30),
+      canCancel: Boolean(o.canCancel),
+    };
+  }
+  return null;
+}
 
 const PREAMBLE_ONLY_RE =
   /^\s*(let me|i'?ll|i will|searching|checking|broadening|looking up|fetching|hold on|one moment|just a moment|let'?s check|let'?s search)\b[\s\S]{0,200}$/i;

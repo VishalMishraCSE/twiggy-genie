@@ -16,6 +16,7 @@ declare module "cloudflare:workers" {
     storage: DurableObjectStorage;
     blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
     waitUntil(promise: Promise<unknown>): void;
+    exports?: Record<string, DurableObjectNamespaceLike | undefined>;
   }
   export class DurableObject<Env = unknown> {
     protected ctx: DurableObjectState;

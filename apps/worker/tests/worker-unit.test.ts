@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   MANUAL_ORDERING_FALLBACK_MESSAGE,
+  QUOTA_EXHAUSTED_FALLBACK_MESSAGE,
+  buildCompactUiData,
   callGeminiRestFallback,
+  isGeminiQuotaError,
+  isWorkersAiQuotaError,
   looksLikePreambleOnly,
   runWorkersAiAgentLoop,
   stripNullToolArgs,
@@ -108,7 +112,7 @@ describe("apps/worker agent-loop (final synthesis, preamble recovery, timeout, G
     });
     expect(out.reply).toBe("Gemini safe reply");
     expect(out.inputTokens).toBe(40);
-    expect(MANUAL_ORDERING_FALLBACK_MESSAGE).toContain("/browse");
+    expect(MANUAL_ORDERING_FALLBACK_MESSAGE).toContain("Browse");
   });
 
   it("supports multi-step Gemini tool calling, preserves thoughtSignature, and enforces final tool-free step", async () => {
@@ -275,5 +279,43 @@ describe("crash-prevention guards (safeJsonParse & bounded soft burst limiter)",
       lim.check(`flood-${i}`, 11_000);
     }
     expect(lim.size()).toBe(3);
+  });
+});
+
+describe("Workers AI 4006 circuit breaker & server-side UI card builder", () => {
+  it("detects Workers AI 4006 and Gemini 429 quota errors accurately", () => {
+    expect(isWorkersAiQuotaError(new Error("4006: you have used up your daily free allocation of 10,000 neurons"))).toBe(true);
+    expect(isWorkersAiQuotaError(new Error("TIMEOUT:ai_step_0:24000ms"))).toBe(false);
+    expect(isGeminiQuotaError(new Error("GEMINI_HTTP_429"))).toBe(true);
+    expect(isGeminiQuotaError(new Error("GEMINI_HTTP_500"))).toBe(false);
+    expect(QUOTA_EXHAUSTED_FALLBACK_MESSAGE).toContain("daily limit");
+  });
+
+  it("builds dish and bill_preview cards strictly from tool outputs (never model text)", () => {
+    const dishesCard = buildCompactUiData("get_menu", {
+      restaurant: { name: "Tadka Cafe 73" },
+      dishes: [
+        { id: "D001", name: "Kadai Paneer", vegType: "veg", jainFriendly: false, spiceLevel: 3, pricePaise: 27200, etaMinutes: 34, safety: { allowed: true } },
+        { id: "D002", name: "Peanut Chikki", vegType: "veg", jainFriendly: false, spiceLevel: 0, pricePaise: 12000, etaMinutes: 20, safety: { allowed: false } },
+      ],
+    });
+    expect(dishesCard?.kind).toBe("dishes");
+    if (dishesCard?.kind === "dishes") {
+      expect(dishesCard.items).toHaveLength(1); // blocked dish excluded from safe suggestion cards
+      expect(dishesCard.items[0]?.name).toBe("Kadai Paneer");
+      expect(dishesCard.items[0]?.pricePaise).toBe(27200);
+    }
+
+    const billCard = buildCompactUiData("preview_order", {
+      restaurant: { name: "Tadka Cafe 73", etaMinutes: 34 },
+      status: "needs_high_value_confirmation",
+      items: [{ dishId: "D001", name: "Kadai Paneer", vegType: "veg", jainFriendly: false, spiceLevel: 3, quantity: 8, lineTotalPaise: 217600 }],
+      pricing: { subtotalPaise: 217600, deliveryFeePaise: 0, packagingFeePaise: 1000, taxPaise: 10930, totalPaise: 229530, needsHighValueConfirmation: true },
+    });
+    expect(billCard?.kind).toBe("bill_preview");
+    if (billCard?.kind === "bill_preview") {
+      expect(billCard.pricing.needsHighValueConfirmation).toBe(true);
+      expect(billCard.pricing.totalPaise).toBe(229530);
+    }
   });
 });

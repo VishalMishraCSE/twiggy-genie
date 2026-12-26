@@ -32,7 +32,7 @@ export default defineConfig({
       APP_ORIGIN: bindings.text(
         "https://twiggy-genie-web.twiggy-genie-vishal.workers.dev,http://localhost:3000,http://127.0.0.1:3000",
       ),
-      SIMULATOR_SPEED_MULTIPLIER: bindings.text("4"),
+      SIMULATOR_SPEED_MULTIPLIER: bindings.text("1"),
       GEMINI_MODEL: bindings.text("gemini-3.5-flash-lite"),
       DAILY_AI_TURN_LIMIT: bindings.text("40"),
     },

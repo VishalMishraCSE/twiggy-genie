@@ -132,3 +132,44 @@ export function delayOrderSchedule(
   }
   return updated;
 }
+
+/**
+ * Compresses ONLY remaining future (unreached) transitions by `speedMultiplier` (> 1).
+ * Past/reached stage timestamps remain untouched, and every future transition stays strictly
+ * after `now` and after the preceding stage — mathematically preventing skipped or reversed states.
+ */
+export function accelerateOrderSchedule(
+  currentStatus: OrderStatus,
+  schedule: OrderSchedule,
+  now: Date,
+  speedMultiplier = 4,
+): OrderSchedule {
+  if (currentStatus === "DELIVERED" || currentStatus === "CANCELLED") {
+    return { ...schedule };
+  }
+  const factor =
+    Number.isFinite(speedMultiplier) && speedMultiplier > 1
+      ? Math.min(10, speedMultiplier)
+      : 1;
+  const idx = ACTIVE_LIFECYCLE_STATUSES.indexOf(currentStatus);
+  if (idx === -1) return { ...schedule };
+
+  const updated: OrderSchedule = { ...schedule };
+  const nowMs = now.getTime();
+  let cursorMs = nowMs;
+
+  for (let i = idx + 1; i < ACTIVE_LIFECYCLE_STATUSES.length; i += 1) {
+    const stage = ACTIVE_LIFECYCLE_STATUSES[i]!;
+    const prevStage = ACTIVE_LIFECYCLE_STATUSES[i - 1]!;
+    const origTargetMs = new Date(schedule[stage]).getTime();
+    const origPrevMs = new Date(schedule[prevStage]).getTime();
+    const rawIntervalMs =
+      i === idx + 1
+        ? Math.max(0, origTargetMs - nowMs)
+        : Math.max(1_000, origTargetMs - origPrevMs);
+    const scaledMs = Math.max(1_000, Math.round(rawIntervalMs / factor));
+    cursorMs += scaledMs;
+    updated[stage] = new Date(cursorMs).toISOString();
+  }
+  return updated;
+}

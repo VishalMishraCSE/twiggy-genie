@@ -48,6 +48,7 @@ import {
   previewOrder,
   searchRestaurants,
   solveGroupMeal,
+  speedUpOrder,
   tickSimulator,
   trackOrder,
   updateCartItem,
@@ -83,8 +84,8 @@ function getNow(env: Env): Date {
 }
 
 function getSpeed(env: Env): number {
-  const n = Number(env.SIMULATOR_SPEED_MULTIPLIER ?? "4");
-  return Number.isFinite(n) && n > 0 ? n : 4;
+  const n = Number(env.SIMULATOR_SPEED_MULTIPLIER ?? "1");
+  return Number.isFinite(n) && n > 0 ? n : 1;
 }
 
 function getDoNs(c: AppCtx, exportName: "AuthDO" | "ChatDO" | "McpDO" | "RateLimitDO", fallback?: DurableObjectNamespaceLike): DurableObjectNamespaceLike {
@@ -684,16 +685,34 @@ app.post("/api/orders/:id/demo-delay", async (c) => {
   return c.json(await delayOrder(c.env.DB, auth.user, c.req.param("id"), body.delayMinutes, getNow(c.env)));
 });
 
+// Per-order demo speed control (never global, strict ownership check, forward-only)
+app.post("/api/orders/:id/demo-speed", async (c) => {
+  const auth = await requireAuth(c, true);
+  const limited = await enforceRateLimit(c, { bucketKey: `ord:${auth.user.id}`, limit: 30, windowSeconds: 60 });
+  if (limited) return limited;
+  const body = z.object({ speedMultiplier: z.literal(4).default(4) }).parse(await readJsonLimited(c));
+  return c.json(await speedUpOrder(c.env.DB, auth.user, c.req.param("id"), body.speedMultiplier, getNow(c.env)));
+});
+
 app.get("/api/orders/:id/events", async (c) => {
   const auth = await requireAuth(c, false);
-  const limited = await enforceRateLimit(c, { bucketKey: `osse:${auth.user.id}`, limit: 30, windowSeconds: 60 });
+  const limited = await enforceRateLimit(c, { bucketKey: `osse:${auth.user.id}`, limit: 60, windowSeconds: 60 });
   if (limited) return limited;
   const orderId = c.req.param("id");
   const lastId = Number(c.req.header("last-event-id") ?? "0") || 0;
   const order = await trackOrder(c.env.DB, auth.user, orderId, getNow(c.env));
   const unseen = order.events.filter((e) => Number(e.seq) > lastId);
-  const payload = unseen.map((e) => `id: ${e.seq}\nevent: order_update\ndata: ${JSON.stringify({ ...e, orderId, etaMinutes: order.etaMinutes, delayedExtraMinutes: order.delayedExtraMinutes })}\n\n`).join("");
-  return new Response(`${payload}retry: 3000\n\n`, {
+  const payload = unseen
+    .map(
+      (e) =>
+        `id: ${e.seq}\nevent: order_update\ndata: ${JSON.stringify({ ...e, orderId, orderStatus: order.status, canCancel: order.canCancel, cancelWindowEndsAt: order.cancelWindowEndsAt, etaMinutes: order.etaMinutes, delayedExtraMinutes: order.delayedExtraMinutes })}\n\n`,
+    )
+    .join("");
+  const isTerminal = order.status === "DELIVERED" || order.status === "CANCELLED";
+  const tail = isTerminal
+    ? `event: terminal\ndata: ${JSON.stringify({ orderId, status: order.status })}\n\n`
+    : `event: heartbeat\ndata: ${JSON.stringify({ orderId, status: order.status, canCancel: order.canCancel, cancelWindowEndsAt: order.cancelWindowEndsAt })}\n\nretry: 3000\n\n`;
+  return new Response(`${payload}${tail}`, {
     headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
   });
 });
@@ -805,11 +824,24 @@ app.get("/api/suggestions", async (c) => {
       }
     } catch { /* fail silently */ }
   }
+  const diet = auth.user.diet;
+  const allergens = new Set(auth.user.allergens);
+  const dietChip =
+    diet === "jain"
+      ? { label: "Light Jain meal", prompt: "Get me a light Jain meal", reason: "Jain-safe" }
+      : diet === "eggetarian"
+        ? { label: "Egg special under ₹300", prompt: "Find a tasty egg dish under ₹300", reason: "Eggetarian pick" }
+        : diet === "nonveg"
+          ? { label: "Spicy biryani under ₹350", prompt: "Find a spicy biryani under ₹350", reason: "Non-veg pick" }
+          : { label: "Quick veg meal under ₹300", prompt: "Find a quick vegetarian meal under ₹300", reason: "Veg-safe" };
+  const dessertOk = !allergens.has("dairy") && !allergens.has("gluten");
   const suggestions = [
     ...(weather.isRainy ? [{ label: "Rainy-day spicy comfort", prompt: "Something warm and spicy under ₹300", reason: "Rainy weather" }] : []),
-    { label: "Spicy under ₹300", prompt: "Order something spicy under ₹300 in 30 minutes", reason: `${timeOfDay} pick` },
-    { label: "Light Jain lunch", prompt: "Get me a light Jain lunch", reason: "Diet-safe" },
-    { label: "Dessert under ₹150", prompt: "A dessert under ₹150", reason: "Sweet treat" },
+    { label: "Spicy under ₹300", prompt: "Order something spicy under ₹300 in 35 minutes", reason: `${timeOfDay} pick` },
+    dietChip,
+    dessertOk
+      ? { label: "Dessert under ₹150", prompt: "Show a safe dessert under ₹150", reason: "Sweet treat" }
+      : { label: "Light healthy bowl", prompt: "Show a light healthy option under ₹300", reason: "Allergen-aware" },
   ].slice(0, 3);
   return c.json({ city: auth.user.city, timeOfDay, weather, suggestions });
 });
@@ -1020,10 +1052,41 @@ app.get("/api/conversations", async (c) => {
 
 app.get("/api/conversations/:id", async (c) => {
   const auth = await requireAuth(c, false);
+  const now = getNow(c.env);
   const conv = await d1ReadWithRetry(() =>
     c.env.DB.prepare("SELECT * FROM conversations WHERE id = ? AND user_id = ?").bind(c.req.param("id"), auth.user.id).first<Record<string, unknown>>(),
   );
   if (!conv) throw new TwiggyDomainError("NOT_FOUND", "Conversation not found.", "Start a new chat.");
+
+  // Revalidate any pending confirmation against current cart version & expiry on the server
+  let fsmState = String(conv.fsm_state ?? "browsing");
+  let hasPendingConfirmation = Boolean(conv.pending_confirmation_id);
+  let awaitingHighValue = conv.pending_needs_high_value === 1;
+  let staleConfirmationNotice: string | null = null;
+  if (hasPendingConfirmation || fsmState === "awaiting_yes" || fsmState === "awaiting_second_yes") {
+    const cart = await viewCart(c.env.DB, auth.user, now);
+    const expiresAtMs = conv.pending_preview_expires_at ? new Date(String(conv.pending_preview_expires_at)).getTime() : 0;
+    const isExpired = hasPendingConfirmation && expiresAtMs > 0 && expiresAtMs <= now.getTime();
+    const cartChanged =
+      hasPendingConfirmation &&
+      conv.pending_cart_version !== null &&
+      Number(conv.pending_cart_version) !== cart.version;
+    const cartEmptied = cart.items.length === 0;
+    if (isExpired || cartChanged || cartEmptied) {
+      fsmState = cartEmptied ? "browsing" : "cart";
+      hasPendingConfirmation = false;
+      awaitingHighValue = false;
+      staleConfirmationNotice = isExpired
+        ? "Your previous preview expired. Please request a new preview before confirming."
+        : cartChanged
+          ? "Your cart changed since your last preview. Please request a new preview before confirming."
+          : "Your cart is now empty. Add a dish and request a preview to order.";
+      await c.env.DB.prepare(
+        "UPDATE conversations SET fsm_state = ?, pending_confirmation_id = NULL, pending_cart_version = NULL, pending_total_paise = NULL, pending_needs_high_value = 0, pending_needs_budget_ack = 0, pending_preview_expires_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?",
+      ).bind(fsmState, now.toISOString(), String(conv.id), auth.user.id).run();
+    }
+  }
+
   const { results: msgs } = await d1ReadWithRetry(() =>
     c.env.DB.prepare(
       "SELECT id, role, content, tool_trace_json AS toolTraceJson, fsm_state_snapshot AS fsmState, created_at AS createdAt FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC LIMIT 50",
@@ -1033,10 +1096,11 @@ app.get("/api/conversations/:id", async (c) => {
     conversation: {
       id: conv.id,
       title: conv.title,
-      fsmState: conv.fsm_state,
+      fsmState,
       constraints: safeJsonParse<Record<string, unknown>>(String(conv.constraints_json ?? "{}"), {}),
-      hasPendingConfirmation: Boolean(conv.pending_confirmation_id),
-      awaitingHighValue: conv.pending_needs_high_value === 1,
+      hasPendingConfirmation,
+      awaitingHighValue,
+      staleConfirmationNotice,
     },
     messages: msgs.map((m) => ({
       id: m.id,
@@ -1079,6 +1143,13 @@ app.post("/api/chat", async (c) => {
   const convId = body.conversationId ?? crypto.randomUUID();
   const isNew = !body.conversationId;
   const text = body.message.trim() || (body.confirmAction === "confirm" ? "Yes, confirm order." : body.confirmAction === "cancel" ? "Cancel confirmation." : "");
+  // Check persistent Workers AI 4006 circuit breaker flag until 00:00 UTC
+  let skipWorkersAi = false;
+  try {
+    const rlNs = getDoNs(c, "RateLimitDO", c.env.RATE_LIMIT_DO);
+    const fRes = await rlNs.getByName("rl:wai_circuit:g").fetch(`https://rl.internal/flag?key=wai_4006:${utcDayKey(new Date())}`);
+    if (fRes.ok) skipWorkersAi = Boolean(((await fRes.json()) as { active?: boolean }).active);
+  } catch { /* non-fatal; ChatDO handles fallback directly */ }
   const chatNs = getDoNs(c, "ChatDO", c.env.CHAT_DO);
   return chatNs.getByName(`chat:${auth.user.id}:${convId}`).fetch("https://chat.internal/turn", {
     method: "POST",
@@ -1090,6 +1161,7 @@ app.post("/api/chat", async (c) => {
       isNew,
       text,
       confirmAction: body.confirmAction,
+      skipWorkersAi,
     }),
   });
 });

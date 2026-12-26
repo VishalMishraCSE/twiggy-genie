@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  accelerateOrderSchedule,
   buildOrderSchedule,
   calculateEtaMinutes,
   calculateOrderPricing,
@@ -160,6 +161,27 @@ describe("order lifecycle FSM & simulator schedule", () => {
     expect(new Date(delayed.OUT_FOR_DELIVERY).getTime()).toBe(
       new Date(schedule.OUT_FOR_DELIVERY).getTime() + 15 * 60_000,
     );
+  });
+
+  it("accelerates only remaining future transitions without skipping or reversing states", () => {
+    const start = new Date("2026-12-26T06:00:00Z");
+    const schedule = buildOrderSchedule(start, 1);
+    const now = new Date(start.getTime() + 19_000); // 4s into ACCEPTED (11s remaining until PREPARING? wait: 15s + 30s = 45s -> 26s left)
+    const fast = accelerateOrderSchedule("ACCEPTED", schedule, now, 4);
+    // Past/reached stages stay strictly untouched
+    expect(fast.PLACED).toBe(schedule.PLACED);
+    expect(fast.ACCEPTED).toBe(schedule.ACCEPTED);
+    // Future stages stay strictly monotonic and after `now`
+    const tPrep = new Date(fast.PREPARING).getTime();
+    const tOut = new Date(fast.OUT_FOR_DELIVERY).getTime();
+    const tDel = new Date(fast.DELIVERED).getTime();
+    expect(tPrep).toBeGreaterThan(now.getTime());
+    expect(tPrep - now.getTime()).toBeCloseTo(6_500, -2); // 26_000 / 4 = 6_500ms
+    expect(tOut - tPrep).toBe(15_000); // 60_000 / 4
+    expect(tDel - tOut).toBe(15_000); // 60_000 / 4
+    // Terminal orders stay untouched
+    expect(accelerateOrderSchedule("DELIVERED", schedule, now, 4)).toEqual(schedule);
+    expect(accelerateOrderSchedule("CANCELLED", schedule, now, 4)).toEqual(schedule);
   });
 });
 
