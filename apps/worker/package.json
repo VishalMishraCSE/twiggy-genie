@@ -1,0 +1,31 @@
+{
+  "name": "@twiggy/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --minify --format=esm --target=es2022 --platform=neutral --conditions=workerd,worker,browser,import --main-fields=module,main --external:node:* --outfile=dist/worker.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "echo \"Worker tested via live smoke checks\""
+  },
+  "dependencies": {
+    "@ai-sdk/google": "4.0.149",
+    "@ai-sdk/groq": "4.0.102",
+    "@ai-sdk/openai-compatible": "3.0.112",
+    "@ai-sdk/provider": "4.0.43",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@twiggy/core": "workspace:*",
+    "agents": "0.38.1",
+    "ai": "7.1.20",
+    "hono": "5.0.6",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@types/node": "26.6.12",
+    "cf": "1.4.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  }
+}

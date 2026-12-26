@@ -44,7 +44,7 @@ test.describe("Twiggy Genie full web E2E (desktop + mobile)", () => {
     // S1 Safe Group Order: create share link -> join Priya (jain, dairy) -> D0001 blocked!
     await page.getByRole("link", { name: "Group Order" }).first().click();
     await page.getByRole("button", { name: /Create Expiring Share Link/i }).click();
-    await page.waitForURL(/\/group\/grp_/);
+    await page.waitForURL(/\/group\/(grp_|view\/?\?token=grp_)/);
     await page.getByPlaceholder("Your name").fill("Priya");
     await page.locator("select").first().selectOption("jain");
     await page.getByRole("button", { name: "Join Group" }).click();

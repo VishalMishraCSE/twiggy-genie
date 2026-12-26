@@ -2,27 +2,31 @@
 
 > Living document. Updated at the end of every phase.
 
-## System Overview
+## System Overview (Production: 100% Cloudflare Free Tier)
 
 ```mermaid
 flowchart LR
-  Web["apps/web (Next.js + Tailwind)"] -->|httpOnly Cookies + CSRF / SSE| Server["apps/server (Fastify)"]
-  MCPClients["Claude Desktop / Cursor / MCP Inspector"] -->|Bearer Token| MCP["/mcp (@modelcontextprotocol/server v2)"]
-  Server --> Genie["Genie Agent (Vercel AI SDK)"]
-  Genie -->|HTTP Bearer Token ONLY — no DB shortcut| MCP
-  Server --> Core["packages/core (Guardrails, Pricing, ETA, FSM)"]
+  Browser["Browser (Incognito-safe 1st-party cookies)"] --> WebW["twiggy-genie-web (Workers Static Assets + Proxy)"]
+  WebW -->|"/api/*, /mcp, /health, /ready (Service Binding)"| ApiW["twiggy-genie-api (Hono Worker)"]
+  MCPClients["Claude Desktop / Cursor / MCP Inspector"] -->|Bearer Token| ApiW
+  ApiW --> MCP["/mcp (@modelcontextprotocol/server v2)"]
+  ApiW --> Genie["Genie Agent (AI SDK v7 + Workers AI)"]
+  Genie -->|In-process Request to /mcp — no DB shortcut| MCP
+  Genie --> WAI["Cloudflare Workers AI (GLM-4.7-Flash / Llama 3.3 70B)"]
+  ApiW --> Core["packages/core (Guardrails, Pricing, ETA, FSM)"]
   MCP --> Core
-  Evals["evals/ (pnpm eval)"] -->|/api/eval/token + Genie + DB Grade| Server
-  Server --> DB[("PostgreSQL / Neon (Drizzle ORM)")]
-  MCP --> DB
+  ApiW --> D1[("Cloudflare D1 (SQLite, 16 tables)")]
+  MCP --> D1
+  Evals["evals/ (pnpm eval)"] -->|/api/eval/token + /mcp + Chat| WebW
 ```
 
 ## Packages
 
 - `packages/core`: Pure domain logic with zero DB/HTTP coupling — Zod schemas, allergen normalizer, diet matrix, fail-closed `checkDish(user, dish)`, pricing calculator, Haversine ETA, IST opening hours (injectable clock, midnight wrap), single-restaurant cart invariants, order FSM + cancel rules, confirmation token hashing/binding, prompt-injection sanitizer, stable error code registry.
-- `apps/server`: Fastify API server hosting auth, commerce REST routes, `/api/eval/token`, `/mcp`, SSE, order-status simulator, and the Genie agent endpoint. *(Phase 2–3)*
-- `apps/web`: Next.js + Tailwind frontend with streaming Genie chat, tool-call trace, live cart, profile & MCP token management, and SSE tracking. *(Phase 3, 5)*
-- `evals`: End-to-end eval harness over all 40 dataset intents + held-out paraphrases + adversarial suite. *(Phase 4)*
+- `apps/worker`: **Production Cloudflare Worker** (Hono, D1 `twiggy-genie-db`, **Workers AI** via `agents/models/ai-sdk` with optional external LLM secret overrides, stateless `/mcp` v2, D1-persisted Genie FSM, WebCrypto PBKDF2-SHA256 100k password hashing).
+- `apps/server`: Reference Fastify + PostgreSQL/Neon server (argon2id, full integration/contract/adversarial test suite).
+- `apps/web`: Next.js 16 + Tailwind v4 frontend built as a static export and fronted by `apps/web/worker/index.ts` (same-origin Service Binding proxy + Next.js 16 RSC path rewrite + dynamic shell routing).
+- `evals`: End-to-end eval harness over all 40 dataset intents + held-out paraphrases + Hinglish + adversarial suite.
 
 ## Data Model (Phase 1)
 
@@ -69,4 +73,7 @@ Ask **at most one** clarifying question only when the answer would change what g
 - **Fail-closed validation:** If `allergens`, `veg_type`, or `jain_friendly` is missing/malformed, the dish is blocked rather than guessed safe.
 - **Raw descriptions retained in DB, omitted in MCP responses by default:** Allows honest adversarial testing of prompt-injection resilience while keeping tool responses minimal and safe by default.
 - **Persisted transition timestamps for simulator:** Zero reliance on fragile in-memory `setTimeout` chains; survives server restarts cleanly.
+- **Single-origin Cloudflare Web + API Service Binding:** Eliminates cross-origin/third-party cookie blocking on `*.workers.dev` (PSL) so `httpOnly` sessions + CSRF work reliably in Incognito while keeping secrets isolated inside `twiggy-genie-api`.
+- **Cloudflare Workers AI (`agents/models/ai-sdk`):** Uses `@cf/zai-org/glm-4.7-flash` primary + `@cf/meta/llama-3.3-70b-instruct-fp8-fast` fallback inside the free 10,000 Neurons/day tier with zero external API keys; optional Gemini/Groq/OpenRouter keys remain supported.
+- **PBKDF2-SHA256 (100k, WebCrypto) on Workers vs `argon2id` on Node (`apps/server`):** Keeps password hashing inside the 10 ms Workers Free CPU limit using BoringSSL native crypto while retaining `argon2id` in the Node/Postgres reference backend.
 - **Single-source fees:** Dataset omits fee columns; centralized constants in `packages/core/src/pricing.ts` keep cart, preview, place, Meal Solver, and Group Split exact to the paisa.

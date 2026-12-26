@@ -36,7 +36,7 @@ export default function OrdersPage() {
           {orders.map((o) => (
             <Link
               key={o.id}
-              href={`/orders/${o.id}`}
+              href={`/orders/view?id=${o.id}`}
               className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 transition hover:border-[var(--accent)]"
             >
               <div className="flex items-start justify-between gap-2">

@@ -25,7 +25,7 @@ export default function GroupLauncherPage() {
           expiresInMinutes: Number(minutes) || 120,
         }),
       });
-      router.push(`/group/${res.shareToken}`);
+      router.push(`/group/view?token=${res.shareToken}`);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not create group.");
     } finally {

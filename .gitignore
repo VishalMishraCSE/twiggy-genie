@@ -15,3 +15,7 @@ test-results/
 Thumbs.db
 evals/reports/*.jsonl
 !evals/reports/.gitkeep
+apps/worker/d1/seed.sql
+apps/worker/dist/
+apps/web/out/
+.cloudflare/
