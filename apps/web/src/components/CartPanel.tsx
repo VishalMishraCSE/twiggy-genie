@@ -129,7 +129,7 @@ export function CartPanel({
                 <path d="M36 44L58 34" />
                 <path d="M46 66L66 64" />
               </svg>
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#a855f7]/35 bg-gradient-to-br from-[#3a1f4a] to-[#1e1129] text-[#d8b4fe] shadow-[0_0_28px_-4px_rgba(168,85,247,0.5)]">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#fb923c]/35 bg-gradient-to-br from-[#4a200d] to-[#231008] text-[#fed7aa] shadow-[0_0_28px_-4px_rgba(249,115,22,0.5)]">
                 <IconCart className="h-5 w-5" />
               </span>
             </div>

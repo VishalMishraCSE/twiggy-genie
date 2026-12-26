@@ -466,18 +466,18 @@ export default function GenieChatPage() {
             >
               <defs>
                 <linearGradient id="genieWave" x1="0" y1="0" x2="1" y2="0.4">
-                  <stop offset="0%" stopColor="#a855f7" stopOpacity="0" />
-                  <stop offset="45%" stopColor="#c084fc" stopOpacity="0.42" />
-                  <stop offset="100%" stopColor="#7e3a8f" stopOpacity="0.08" />
+                  <stop offset="0%" stopColor="#f97316" stopOpacity="0" />
+                  <stop offset="45%" stopColor="#fb923c" stopOpacity="0.42" />
+                  <stop offset="100%" stopColor="#c2410c" stopOpacity="0.08" />
                 </linearGradient>
               </defs>
               <path d="M0,120 C140,35 280,130 430,45 C500,8 555,22 600,10 L600,140 L0,140 Z" fill="url(#genieWave)" />
-              <path d="M40,90 C190,10 310,120 490,30 C540,8 575,18 600,12" fill="none" stroke="#d8b4fe" strokeWidth="1.5" strokeOpacity="0.45" />
-              <path d="M110,130 C250,40 370,110 530,22" fill="none" stroke="#a855f7" strokeWidth="1.2" strokeOpacity="0.35" />
+              <path d="M40,90 C190,10 310,120 490,30 C540,8 575,18 600,12" fill="none" stroke="#fdba74" strokeWidth="1.5" strokeOpacity="0.45" />
+              <path d="M110,130 C250,40 370,110 530,22" fill="none" stroke="#f97316" strokeWidth="1.2" strokeOpacity="0.35" />
             </svg>
 
             <div className="relative z-10 flex min-w-0 items-center gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#c084fc]/40 bg-gradient-to-br from-[#8b429e] to-[#4a1e59] text-white shadow-[0_0_24px_-4px_rgba(168,85,247,0.75)]">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#fb923c]/45 bg-gradient-to-br from-[#ea580c] to-[#9a3412] text-white shadow-[0_0_24px_-4px_rgba(249,115,22,0.75)]">
                 <IconSparkles className="h-5 w-5" />
               </span>
               <div className="min-w-0">

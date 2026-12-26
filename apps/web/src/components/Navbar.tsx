@@ -56,11 +56,11 @@ export function Navbar() {
                   aria-current={active ? "page" : undefined}
                   className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
                     active
-                      ? "border border-[#934aa6]/60 bg-gradient-to-b from-[#492259]/90 to-[#2b1436]/90 text-white shadow-[0_0_20px_-6px_rgba(168,85,247,0.7)]"
+                      ? "border border-[#fb923c]/60 bg-gradient-to-b from-[#61270b]/90 to-[#361507]/90 text-white shadow-[0_0_20px_-6px_rgba(249,115,22,0.7)]"
                       : "border border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-elevated)]/70 hover:text-[var(--text)]"
                   }`}
                 >
-                  <Icon className={`h-4 w-4 ${active ? "text-[#e9c8ff]" : "opacity-80"}`} />
+                  <Icon className={`h-4 w-4 ${active ? "text-[#fed7aa]" : "opacity-80"}`} />
                   <span>{label}</span>
                 </Link>
               );

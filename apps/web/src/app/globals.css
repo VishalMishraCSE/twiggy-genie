@@ -5,30 +5,30 @@
   --font-display: var(--font-bricolage), "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
 }
 
-/* Deep Obsidian-Plum Dark Theme (DEFAULT — matches reference images pixel-for-pixel) */
+/* Warm Obsidian & Burnt-Orange Shaded Dark Theme (DEFAULT) */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #08050d;
-  --bg-glow-1: rgba(126, 58, 143, 0.24);
-  --bg-glow-2: rgba(91, 42, 94, 0.20);
-  --surface: #120c1a;
-  --surface-elevated: #1b1327;
-  --surface-card: #161020;
-  --surface-ticket: #130d1c;
-  --surface-input: #0e0916;
-  --border: #2a1e38;
-  --border-strong: #432e59;
-  --text: #f7f3fa;
-  --text-muted: #a99cb8;
-  /* Signature plum gradient & accents */
-  --plum: #7e3a8f;
-  --plum-deep: #5b2a5e;
-  --plum-hover: #9045a3;
-  --plum-text: #c992e8;
-  --plum-soft: rgba(126, 58, 143, 0.22);
-  --accent: #7e3a8f;
-  --accent-hover: #9045a3;
+  --bg: #0c0704;
+  --bg-glow-1: rgba(234, 88, 12, 0.24);
+  --bg-glow-2: rgba(194, 65, 12, 0.18);
+  --surface: #160d08;
+  --surface-elevated: #22140d;
+  --surface-card: #1b100a;
+  --surface-ticket: #170e09;
+  --surface-input: #110a06;
+  --border: #331f14;
+  --border-strong: #563420;
+  --text: #fdf6f0;
+  --text-muted: #c0a695;
+  /* Signature burnt-orange / saffron accents */
+  --plum: #d9530f;
+  --plum-deep: #b43608;
+  --plum-hover: #ea580c;
+  --plum-text: #fdba74;
+  --plum-soft: rgba(234, 88, 12, 0.20);
+  --accent: #d9530f;
+  --accent-hover: #ea580c;
   /* Leaf (veg / live / passed) */
   --leaf: #1f7a4d;
   --leaf-dot: #34d399;
@@ -37,41 +37,41 @@
   --safe: #5ee6a8;
   /* Chilli (danger / spice / non-veg) */
   --chilli: #c8321e;
-  --chilli-text: #ff8f80;
-  --chilli-soft: rgba(200, 50, 30, 0.18);
-  --danger: #ff8f80;
+  --chilli-text: #ff9486;
+  --chilli-soft: rgba(200, 50, 30, 0.20);
+  --danger: #ff9486;
   /* Turmeric (warning / egg / countdown) */
   --turmeric: #f2b21b;
-  --turmeric-text: #fbcb58;
+  --turmeric-text: #fcd34d;
   --turmeric-soft: rgba(242, 178, 27, 0.16);
-  --warn: #fbcb58;
-  --shadow-ticket: 0 20px 50px -20px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(168, 85, 247, 0.12);
-  --shadow-card: 0 10px 30px -14px rgba(0, 0, 0, 0.65);
-  --shadow-glow: 0 0 36px -8px rgba(168, 85, 247, 0.45);
+  --warn: #fcd34d;
+  --shadow-ticket: 0 20px 50px -20px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(251, 146, 60, 0.14);
+  --shadow-card: 0 10px 30px -14px rgba(0, 0, 0, 0.7);
+  --shadow-glow: 0 0 36px -8px rgba(249, 115, 22, 0.45);
 }
 
-/* Light Theme (WCAG AA >= 4.5:1) */
+/* Warm Ivory & Terracotta Light Theme (WCAG AA >= 4.5:1) */
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f3f9;
-  --bg-glow-1: rgba(126, 58, 143, 0.08);
-  --bg-glow-2: rgba(91, 42, 94, 0.06);
+  --bg: #fbf6f1;
+  --bg-glow-1: rgba(234, 88, 12, 0.09);
+  --bg-glow-2: rgba(194, 65, 12, 0.06);
   --surface: #ffffff;
-  --surface-elevated: #f2ecf6;
-  --surface-card: #faf7fc;
-  --surface-ticket: #fffdfe;
-  --surface-input: #f7f3fa;
-  --border: #e3d9ec;
-  --border-strong: #c9b9d9;
-  --text: #1f1a24;
-  --text-muted: #5b5066;
-  --plum: #5b2a5e;
-  --plum-deep: #441e47;
-  --plum-hover: #49204c;
-  --plum-text: #5b2a5e;
-  --plum-soft: #f2e8f6;
-  --accent: #5b2a5e;
-  --accent-hover: #49204c;
+  --surface-elevated: #f6ebe1;
+  --surface-card: #fffaf5;
+  --surface-ticket: #fffdfb;
+  --surface-input: #f9f1e9;
+  --border: #eadbcc;
+  --border-strong: #d5bca6;
+  --text: #24160e;
+  --text-muted: #6b5142;
+  --plum: #c2410c;
+  --plum-deep: #9a3412;
+  --plum-hover: #a83509;
+  --plum-text: #b23b0a;
+  --plum-soft: #ffedd5;
+  --accent: #c2410c;
+  --accent-hover: #a83509;
   --leaf: #1f7a4d;
   --leaf-dot: #1f7a4d;
   --leaf-text: #18613d;
@@ -85,9 +85,9 @@
   --turmeric-text: #664400;
   --turmeric-soft: #fef4d6;
   --warn: #b07a00;
-  --shadow-ticket: 0 12px 32px -12px rgba(31, 26, 36, 0.14);
-  --shadow-card: 0 6px 20px -10px rgba(31, 26, 36, 0.09);
-  --shadow-glow: 0 0 24px -10px rgba(91, 42, 94, 0.25);
+  --shadow-ticket: 0 12px 32px -12px rgba(36, 22, 14, 0.14);
+  --shadow-card: 0 6px 20px -10px rgba(36, 22, 14, 0.09);
+  --shadow-glow: 0 0 24px -10px rgba(194, 65, 12, 0.28);
 }
 
 html,
@@ -109,33 +109,33 @@ body {
 }
 
 .btn-plum {
-  background: linear-gradient(135deg, #8b429e 0%, #642b74 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 16px -6px rgba(139, 66, 158, 0.65);
+  background: linear-gradient(135deg, #df560d 0%, #b43608 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 237, 213, 0.24), 0 6px 18px -6px rgba(234, 88, 12, 0.65);
 }
 .btn-plum:hover:not(:disabled) {
-  background: linear-gradient(135deg, #9d4db3 0%, #743287 100%);
+  background: linear-gradient(135deg, #ea580c 0%, #c2410c 100%);
 }
 [data-theme="light"] .btn-plum {
-  background: linear-gradient(135deg, #6d3173 0%, #522356 100%);
-  box-shadow: 0 4px 12px -4px rgba(91, 42, 94, 0.4);
+  background: linear-gradient(135deg, #d94d0c 0%, #9a3412 100%);
+  box-shadow: 0 4px 12px -4px rgba(194, 65, 12, 0.42);
 }
 
 .hero-wave-bg {
   background:
-    radial-gradient(80% 130% at 72% 18%, rgba(168, 85, 247, 0.34) 0%, rgba(91, 42, 94, 0.18) 42%, transparent 72%),
-    radial-gradient(55% 100% at 10% 0%, rgba(126, 58, 143, 0.25) 0%, transparent 68%),
-    linear-gradient(135deg, rgba(44, 23, 62, 0.72) 0%, rgba(19, 13, 28, 0.92) 70%);
+    radial-gradient(80% 130% at 72% 18%, rgba(249, 115, 22, 0.30) 0%, rgba(194, 65, 12, 0.16) 44%, transparent 74%),
+    radial-gradient(55% 100% at 10% 0%, rgba(234, 88, 12, 0.22) 0%, transparent 68%),
+    linear-gradient(135deg, rgba(58, 26, 10, 0.78) 0%, rgba(23, 14, 9, 0.94) 70%);
 }
 [data-theme="light"] .hero-wave-bg {
   background:
-    radial-gradient(80% 130% at 72% 18%, rgba(147, 74, 166, 0.18) 0%, rgba(91, 42, 94, 0.08) 45%, transparent 72%),
-    linear-gradient(135deg, #f6eef9 0%, #ffffff 75%);
+    radial-gradient(80% 130% at 72% 18%, rgba(249, 115, 22, 0.16) 0%, rgba(194, 65, 12, 0.06) 45%, transparent 72%),
+    linear-gradient(135deg, #fff1e6 0%, #ffffff 76%);
 }
 
 .ticket-glow {
   background:
-    radial-gradient(90% 45% at 50% 0%, rgba(147, 74, 166, 0.22) 0%, transparent 70%),
-    radial-gradient(80% 40% at 50% 100%, rgba(91, 42, 94, 0.22) 0%, transparent 75%),
+    radial-gradient(90% 45% at 50% 0%, rgba(249, 115, 22, 0.20) 0%, transparent 70%),
+    radial-gradient(80% 40% at 50% 100%, rgba(194, 65, 12, 0.18) 0%, transparent 75%),
     var(--surface-ticket);
 }
 [data-theme="light"] .ticket-glow {
