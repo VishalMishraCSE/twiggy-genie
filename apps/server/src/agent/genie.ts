@@ -141,7 +141,8 @@ function buildSystemPrompt(
     "- Understand English and Hinglish naturally (e.g., 'teekha' = spicy, 'kam teekha' = mild, '300 ke andar' = under ₹300, 'peanut nahi' = no peanut).",
     "",
     "### Hard Rules",
-    "- Never invent dishes, restaurants, prices, or order IDs. Always report exact values from tool results.",
+    "- Never invent dishes, restaurants, prices, dishIds (use only exact IDs like D0001 returned by get_menu/view_cart), or order IDs. Always report exact values from tool results.",
+    "- Do NOT repeat identical search_restaurants or get_menu calls within a turn.",
     "- When no dish matches all constraints, explicitly name WHICH constraint failed and offer the closest safe option.",
     "- Always call preview_order and wait for human confirmation before placing an order.",
     "- For orders above ₹2,000, show the breakdown and ask explicitly for a first yes, then after preview_order issues a confirmationId, ask explicitly for a second final yes.",
@@ -241,9 +242,95 @@ export async function runGenieTurn(input: GenieTurnInput): Promise<GenieTurnOutp
     });
   };
 
-  const invokeMcp = async (toolName: string, args: Record<string, unknown>) => {
+  const allowedDishIds = new Set<string>();
+  const recordDishIdsFromText = (s: string) => {
+    const hits = s.match(/\bD\d{4}\b/gi);
+    if (hits) for (const h of hits) allowedDishIds.add(h.toUpperCase());
+  };
+  recordDishIdsFromText(input.userMessage);
+  for (const h of input.history) recordDishIdsFromText(h.content);
+  const recordDishIdsFromData = (data: Record<string, unknown>) => {
+    for (const key of ["dishes", "items"]) {
+      const arr = data[key];
+      if (Array.isArray(arr)) {
+        for (const row of arr) {
+          if (row && typeof row === "object") {
+            const id = (row as Record<string, unknown>).id ?? (row as Record<string, unknown>).dishId;
+            if (typeof id === "string" && /^D\d{4}$/i.test(id)) allowedDishIds.add(id.toUpperCase());
+          }
+        }
+      }
+    }
+  };
+  const READ_DEDUPE_TOOLS = new Set(["search_restaurants", "get_menu", "view_cart", "get_profile"]);
+  const readCache = new Map<string, Promise<{ isError: boolean; data: Record<string, unknown> }>>();
+  const canonicalKey = (toolName: string, args: Record<string, unknown>) => {
+    const sorted: Record<string, unknown> = {};
+    for (const k of Object.keys(args).sort()) sorted[k] = args[k];
+    return `${toolName}:${JSON.stringify(sorted)}`;
+  };
+
+  const invokeMcp = async (toolName: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    if (toolName === "add_to_cart") {
+      const requestedId = typeof args.dishId === "string" ? args.dishId.trim().toUpperCase() : "";
+      if (!requestedId || !allowedDishIds.has(requestedId)) {
+        const errData: Record<string, unknown> = {
+          code: "DISH_NOT_IN_TOOL_RESULTS",
+          message: `Dish ID "${String(args.dishId ?? "")}" was not returned by get_menu or view_cart in this conversation.`,
+          nextStep: "Call get_menu first and pass an exact dishId returned by that tool.",
+        };
+        const entry: ToolTraceEntry = {
+          tool: toolName,
+          args,
+          durationMs: 0,
+          ok: false,
+          summary: "DISH_NOT_IN_TOOL_RESULTS",
+          attempts: 1,
+        };
+        toolTrace.push(entry);
+        emit({ type: "tool_result", entry });
+        return errData;
+      }
+      args = { ...args, dishId: requestedId };
+    }
+    if (READ_DEDUPE_TOOLS.has(toolName)) {
+      const ck = canonicalKey(toolName, args);
+      const existingPromise = readCache.get(ck);
+      if (existingPromise) {
+        const hit = await existingPromise;
+        const entry: ToolTraceEntry = {
+          tool: toolName,
+          args,
+          durationMs: 0,
+          ok: !hit.isError,
+          summary: "DEDUPED",
+          attempts: 0,
+        };
+        toolTrace.push(entry);
+        emit({ type: "tool_result", entry });
+        return hit.data;
+      }
+      emit({ type: "tool_call", tool: toolName, args });
+      const inflight = mcp.callTool(toolName, args).then((r) => {
+        if (!r.isError) recordDishIdsFromData(r.data);
+        toolTrace.push(r.trace);
+        emit({ type: "tool_result", entry: r.trace });
+        if (toolName === "view_cart" && !r.isError) {
+          latestCart = r.data;
+          emit({ type: "cart_update", cart: r.data });
+        }
+        return { isError: r.isError, data: r.data };
+      });
+      readCache.set(ck, inflight);
+      return (await inflight).data;
+    }
+
     emit({ type: "tool_call", tool: toolName, args });
     const res = await mcp.callTool(toolName, args);
+    if (!res.isError) recordDishIdsFromData(res.data);
+    if (toolName === "add_to_cart" || toolName === "update_cart_item" || toolName === "place_order") {
+      readCache.delete("view_cart:{}");
+    }
     toolTrace.push(res.trace);
     emit({ type: "tool_result", entry: res.trace });
 

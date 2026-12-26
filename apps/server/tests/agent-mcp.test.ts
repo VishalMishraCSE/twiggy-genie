@@ -241,4 +241,75 @@ describe("Genie /api/chat end-to-end via real HTTP /mcp", () => {
     expect(cancelStep2.toolTrace.map((t) => t.tool)).toEqual(["cancel_order"]);
     expect(cancelStep2.reply).toContain("has been cancelled");
   });
+
+  it("rejects hallucinated dishIds (DP-20007) and deduplicates identical safe read calls", async () => {
+    const { runGenieTurn } = await import("../src/agent/genie.js");
+    const { loadConfig } = await import("../src/config.js");
+    const { createInitialGateState } = await import("../src/agent/state-machine.js");
+
+    const token = await issueEvalToken(harness.app, {
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 500,
+    });
+    const { user } = (await (await fetch(`${baseUrl}/api/profile`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })).json()) as { user: Parameters<typeof runGenieTurn>[0]["user"] };
+
+    let step = 0;
+    const mockModel = {
+      specificationVersion: "v4" as const,
+      provider: "mock",
+      modelId: "mock-dish-guard",
+      supportedUrls: {},
+      async doGenerate() { throw new Error("unused"); },
+      async doStream() {
+        step += 1;
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              if (step === 1) {
+                controller.enqueue({ type: "tool-call", toolCallId: "c1", toolName: "search_restaurants", input: JSON.stringify({ city: "Bengaluru" }) });
+                controller.enqueue({ type: "tool-call", toolCallId: "c2", toolName: "search_restaurants", input: JSON.stringify({ city: "Bengaluru" }) });
+                controller.enqueue({ type: "tool-call", toolCallId: "c3", toolName: "add_to_cart", input: JSON.stringify({ dishId: "DP-20007", quantity: 1 }) });
+                controller.enqueue({
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                  usage: { inputTokens: { total: 5, noCache: 5, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 5, text: 5, reasoning: 0 } },
+                });
+              } else {
+                controller.enqueue({ type: "text-start", id: "t1" });
+                controller.enqueue({ type: "text-delta", id: "t1", delta: "Please choose a valid dish from the menu." });
+                controller.enqueue({ type: "text-end", id: "t1" });
+                controller.enqueue({
+                  type: "finish",
+                  finishReason: { unified: "stop", raw: "stop" },
+                  usage: { inputTokens: { total: 5, noCache: 5, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 5, text: 5, reasoning: 0 } },
+                });
+              }
+              controller.close();
+            },
+          }),
+        };
+      },
+    };
+
+    const res = await runGenieTurn({
+      user,
+      userMessage: "Add something spicy in Bengaluru",
+      history: [],
+      gateState: createInitialGateState(),
+      constraints: null,
+      mcpUrl: `${baseUrl}/mcp`,
+      bearerToken: token,
+      config: loadConfig({ NODE_ENV: "test", LOG_LEVEL: "silent" }),
+      now: harness.getNow(),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      llmCandidatesOverride: [{ provider: "mock", modelId: "mock-dish-guard", model: mockModel as any }],
+    });
+    expect(res.toolTrace.find((t) => t.tool === "add_to_cart")?.summary).toBe("DISH_NOT_IN_TOOL_RESULTS");
+    expect(res.toolTrace.filter((t) => t.tool === "search_restaurants" && t.summary === "DEDUPED")).toHaveLength(1);
+    expect(res.latestCart).toBeNull();
+  });
 });
