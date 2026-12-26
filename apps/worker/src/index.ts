@@ -551,6 +551,8 @@ app.get("/api/restaurants", async (c) => {
     maxPriceRupees: q.maxPriceRupees ? Number(q.maxPriceRupees) : undefined,
     minRating: q.minRating ? Number(q.minRating) : undefined,
     maxEtaMinutes: q.maxEtaMinutes ? Number(q.maxEtaMinutes) : undefined,
+    minSpiceLevel: q.minSpiceLevel !== undefined && q.minSpiceLevel !== "" ? Number(q.minSpiceLevel) : undefined,
+    maxSpiceLevel: q.maxSpiceLevel !== undefined && q.maxSpiceLevel !== "" ? Number(q.maxSpiceLevel) : undefined,
     openOnly: q.openOnly !== "false",
     includeSafeDishesOnly: q.includeSafeDishesOnly !== "false",
     page: q.page ? Number(q.page) : 1,
@@ -567,6 +569,8 @@ app.get("/api/restaurants/:id/menu", async (c) => {
     query: q.query || undefined,
     vegOnly: q.vegOnly === "true" ? true : undefined,
     maxPriceRupees: q.maxPriceRupees ? Number(q.maxPriceRupees) : undefined,
+    minSpiceLevel: q.minSpiceLevel !== undefined && q.minSpiceLevel !== "" ? Number(q.minSpiceLevel) : undefined,
+    maxSpiceLevel: q.maxSpiceLevel !== undefined && q.maxSpiceLevel !== "" ? Number(q.maxSpiceLevel) : undefined,
     includeBlocked: q.includeBlocked !== "false",
     includeDescription: q.includeDescription === "true",
   });

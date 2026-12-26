@@ -16,7 +16,7 @@ cp .env.example .env          # No real secrets committed; see .env.example for 
 docker compose up -d db       # Local PostgreSQL 16 (or set DATABASE_URL)
 pnpm db:migrate
 pnpm db:seed                  # Idempotent: 120 restaurants, 3,000 dishes, 4 demo users
-pnpm lint && pnpm typecheck && pnpm test
+pnpm lint && pnpm build && pnpm typecheck && pnpm test
 ```
 
 ### Cloudflare Production (`cf` CLI v1.4.0)
