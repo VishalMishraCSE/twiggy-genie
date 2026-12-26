@@ -178,8 +178,18 @@ export default function GenieChatPage() {
       }
 
       if (!receivedTerminal) {
-        const recoveredMsg =
-          "Genie's response stream ended unexpectedly (server runtime interrupted). Your cart has been synced — please retry.";
+        // Re-check BOTH cart AND recent orders before offering retry so users never duplicate an order!
+        let orderNote = "";
+        try {
+          const ordersRes = await apiFetch<{ orders: Array<{ id: string; status: string; createdAt: string }> }>("/api/orders");
+          const latest = ordersRes.orders[0];
+          if (latest && Date.now() - new Date(latest.createdAt).getTime() < 2 * 60_000) {
+            orderNote = ` Recent order detected: #${latest.id.slice(0, 8)} (${latest.status}) — check /orders before retrying.`;
+          }
+        } catch {
+          // ignore order check error; still show recovery alert
+        }
+        const recoveredMsg = `Genie's response stream ended unexpectedly (server runtime interrupted). Your cart and orders have been re-checked.${orderNote} Please verify before retrying.`;
         setErrorMsg(recoveredMsg);
         setMessages((prev) =>
           prev.map((m) =>
@@ -187,7 +197,7 @@ export default function GenieChatPage() {
               ? {
                   ...m,
                   content: partialText
-                    ? `${partialText}\n\n[Interrupted — cart synced. Please retry.]`
+                    ? `${partialText}\n\n[Stream interrupted — cart & orders re-checked.${orderNote}]`
                     : `[${recoveredMsg}]`,
                   toolTrace: collectedTrace,
                 }
@@ -197,7 +207,15 @@ export default function GenieChatPage() {
       }
       await loadCart();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to reach Genie.";
+      let orderNote = "";
+      try {
+        const ordersRes = await apiFetch<{ orders: Array<{ id: string; status: string; createdAt: string }> }>("/api/orders");
+        const latest = ordersRes.orders[0];
+        if (latest && Date.now() - new Date(latest.createdAt).getTime() < 2 * 60_000) {
+          orderNote = ` Recent order detected: #${latest.id.slice(0, 8)} (${latest.status}).`;
+        }
+      } catch { /* ignore */ }
+      const msg = `${err instanceof Error ? err.message : "Failed to reach Genie."}${orderNote}`;
       setErrorMsg(msg);
       await loadCart();
     } finally {
