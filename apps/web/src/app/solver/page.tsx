@@ -6,6 +6,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { IconCompass, IconTrash } from "@/components/Icons";
 import { ApiClientError, apiFetch, formatRupees } from "@/lib/api";
 import { getCuisineImage } from "@/lib/dish-images";
+import { formatDiet } from "@/lib/format";
 
 const DIETS = ["veg", "jain", "eggetarian", "nonveg"] as const;
 
@@ -114,7 +115,7 @@ export default function MealSolverPage() {
             <p className="text-xs text-[var(--text-muted)]">
               Up to 3 single-restaurant carts in {user.city} keeping the{" "}
               <strong>final payable total</strong> within budget while every diner passes{" "}
-              <code className="text-[var(--plum-text)]">checkDish()</code>.
+              <strong className="font-semibold text-[var(--plum-text)]">safety rules in code</strong>.
             </p>
           </div>
         </div>
@@ -172,7 +173,7 @@ export default function MealSolverPage() {
                 }
                 className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-xs text-[var(--text)]"
               >
-                {DIETS.map((dt) => <option key={dt} value={dt}>{dt}</option>)}
+                {DIETS.map((dt) => <option key={dt} value={dt}>{formatDiet(dt)}</option>)}
               </select>
               <input
                 id={`diner-${idx}-allergens`}

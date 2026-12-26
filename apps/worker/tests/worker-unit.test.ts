@@ -317,5 +317,29 @@ describe("Workers AI 4006 circuit breaker & server-side UI card builder", () => 
       expect(billCard.pricing.needsHighValueConfirmation).toBe(true);
       expect(billCard.pricing.totalPaise).toBe(229530);
     }
+
+    const nestedPlaced = buildCompactUiData("place_order", {
+      order: { id: "ord-1", restaurantName: "Tadka Cafe 73", status: "PLACED", totalPaise: 32610, etaMinutes: 48, canCancel: true },
+    });
+    expect(nestedPlaced).toEqual({
+      kind: "order_status",
+      orderId: "ord-1",
+      restaurantName: "Tadka Cafe 73",
+      status: "PLACED",
+      totalPaise: 32610,
+      etaMinutes: 48,
+      canCancel: true,
+    });
+
+    const flatPlaced = buildCompactUiData("place_order", {
+      id: "ord-2", restaurantName: "Chaat Hub 1", status: "PLACED", totalPaise: 22300, etaMinutes: 32, canCancel: true,
+    });
+    expect(flatPlaced?.kind).toBe("order_status");
+    if (flatPlaced?.kind === "order_status") expect(flatPlaced.orderId).toBe("ord-2");
+
+    const cancelledCard = buildCompactUiData("cancel_order", {
+      id: "ord-1", restaurantName: "Tadka Cafe 73", status: "CANCELLED", totalPaise: 32610, etaMinutes: 48, canCancel: false,
+    });
+    expect(cancelledCard).toMatchObject({ kind: "order_status", orderId: "ord-1", status: "CANCELLED", canCancel: false });
   });
 });

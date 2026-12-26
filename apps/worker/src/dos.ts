@@ -619,10 +619,20 @@ export class ChatDO extends DurableObject<WorkerEnv> {
             constraints.pendingCancelExpiresAt = null;
             const t0 = Date.now();
             const r = await callMcp("cancel_order", { orderId: targetOrderId, reason: "Confirmed by user in chat" });
-            trace.push({ tool: "cancel_order", args: { orderId: targetOrderId }, durationMs: Date.now() - t0, ok: r.ok, summary: r.ok ? String(r.data.status ?? "CANCELLED") : String(r.data.code ?? "ERROR"), attempts: 1 });
+            const cancelUi = buildCompactUiData("cancel_order", r.ok ? r.data : null);
+            trace.push({
+              tool: "cancel_order",
+              args: { orderId: targetOrderId },
+              durationMs: Date.now() - t0,
+              ok: r.ok,
+              summary: r.ok ? String(r.data.status ?? "CANCELLED") : String(r.data.code ?? "ERROR"),
+              attempts: 1,
+              ...(cancelUi ? { uiData: cancelUi } : {}),
+            });
             send("tool_result", { entry: trace[0] });
+            const cancelledName = cancelUi?.kind === "order_status" && cancelUi.restaurantName ? ` at ${cancelUi.restaurantName}` : "";
             const msg = r.ok
-              ? `Order ${targetOrderId} has been cancelled.`
+              ? `Order cancelled${cancelledName}.`
               : `Could not cancel order (${String(r.data.code ?? "ERROR")}): ${String(r.data.message ?? "")}`.trim();
             send("token", { text: msg });
             await finish(msg, trace, { provider: "code-guard", model: "deterministic-cancel-gate", inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0, latencyMs: Date.now() - turnStartMs });
@@ -633,11 +643,21 @@ export class ChatDO extends DurableObject<WorkerEnv> {
             const t0 = Date.now();
             const r = await callMcp("place_order", { confirmationId: gate.pendingConfirmationId });
             const placedOrder = (r.data.order as Record<string, unknown> | undefined) ?? r.data;
-            trace.push({ tool: "place_order", args: { confirmationId: "[redacted]" }, durationMs: Date.now() - t0, ok: r.ok, summary: r.ok ? `Order ${String(placedOrder.id ?? "")}` : String(r.data.code ?? "ERROR"), attempts: 1 });
+            const orderUi = buildCompactUiData("place_order", r.ok ? r.data : null);
+            trace.push({
+              tool: "place_order",
+              args: { confirmationId: "[redacted]" },
+              durationMs: Date.now() - t0,
+              ok: r.ok,
+              summary: r.ok ? `Order ${String(placedOrder.id ?? "")}` : String(r.data.code ?? "ERROR"),
+              attempts: 1,
+              ...(orderUi ? { uiData: orderUi } : {}),
+            });
             send("tool_result", { entry: trace[0] });
             if (r.ok) {
               gate = clearPendingConfirmation("placed");
-              const msg = `Order placed! Order ID: ${String(placedOrder.id ?? "")}. Total: ${formatPaise(Number(placedOrder.totalPaise ?? 0))}. Estimated delivery: ${String(placedOrder.etaMinutes ?? "?")} minutes. You can track it live in Orders.`;
+              const restName = String(placedOrder.restaurantName ?? "").trim();
+              const msg = `Order placed!${restName ? ` From ${restName}.` : ""} Total: ${formatPaise(Number(placedOrder.totalPaise ?? 0))}. Estimated delivery: ${String(placedOrder.etaMinutes ?? "?")} minutes.`;
               send("token", { text: msg });
               await finish(msg, trace, { provider: "code-guard", model: "deterministic-fsm", inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0, latencyMs: Date.now() - turnStartMs });
             } else {

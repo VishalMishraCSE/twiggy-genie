@@ -20,9 +20,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     try {
-      const res = await apiFetch<{ user: SafeUser }>("/api/auth/me");
-      setUser(res.user);
-      return res.user;
+      const res = await apiFetch<{ authenticated: boolean; user: SafeUser | null }>("/api/auth/session");
+      setUser(res.authenticated ? res.user : null);
+      return res.authenticated ? res.user : null;
     } catch {
       setUser(null);
       return null;

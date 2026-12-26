@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { IconEye } from "@/components/Icons";
 import { ApiClientError, apiFetch } from "@/lib/api";
 import { formatAllergen, formatDiet } from "@/lib/format";
 import type { SafeUser } from "@/lib/types";
@@ -18,6 +19,7 @@ export default function SignupPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const [city, setCity] = useState("Bengaluru");
   const [address, setAddress] = useState("12 MG Road, Bengaluru");
   const [diet, setDiet] = useState<(typeof DIETS)[number]>("veg");
@@ -124,17 +126,27 @@ export default function SignupPage() {
             <label htmlFor="signup-password" className="block text-xs font-medium text-[var(--text-muted)]">
               Password (min 8 chars)
             </label>
-            <input
-              id="signup-password"
-              name="password"
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
-            />
+            <div className="relative mt-1">
+              <input
+                id="signup-password"
+                name="password"
+                type={showPw ? "text" : "password"}
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] py-2 pr-10 pl-3 text-sm text-[var(--text)]"
+              />
+              <button
+                type="button"
+                aria-label={showPw ? "Hide password" : "Show password"}
+                onClick={() => setShowPw((v) => !v)}
+                className="absolute inset-y-0 right-2 flex items-center text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                <IconEye className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           <div>

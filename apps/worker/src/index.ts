@@ -493,6 +493,14 @@ app.post("/api/auth/logout", async (c) => {
   return c.json({ ok: true });
 });
 
+app.get("/api/auth/session", async (c) => {
+  const ses = getCookie(c, SESSION_COOKIE);
+  if (!ses) return c.json({ authenticated: false, user: null, csrfToken: null });
+  const auth = await authBySession(c.env.DB, ses, getNow(c.env));
+  if (!auth) return c.json({ authenticated: false, user: null, csrfToken: null });
+  return c.json({ authenticated: true, user: auth.user, csrfToken: getCookie(c, CSRF_COOKIE) ?? null });
+});
+
 app.get("/api/auth/me", async (c) => {
   const auth = await requireAuth(c, false);
   return c.json({ user: auth.user, csrfToken: getCookie(c, CSRF_COOKIE) ?? null });
@@ -699,21 +707,79 @@ app.get("/api/orders/:id/events", async (c) => {
   const limited = await enforceRateLimit(c, { bucketKey: `osse:${auth.user.id}`, limit: 60, windowSeconds: 60 });
   if (limited) return limited;
   const orderId = c.req.param("id");
-  const lastId = Number(c.req.header("last-event-id") ?? "0") || 0;
-  const order = await trackOrder(c.env.DB, auth.user, orderId, getNow(c.env));
-  const unseen = order.events.filter((e) => Number(e.seq) > lastId);
-  const payload = unseen
-    .map(
-      (e) =>
-        `id: ${e.seq}\nevent: order_update\ndata: ${JSON.stringify({ ...e, orderId, orderStatus: order.status, canCancel: order.canCancel, cancelWindowEndsAt: order.cancelWindowEndsAt, etaMinutes: order.etaMinutes, delayedExtraMinutes: order.delayedExtraMinutes })}\n\n`,
-    )
-    .join("");
-  const isTerminal = order.status === "DELIVERED" || order.status === "CANCELLED";
-  const tail = isTerminal
-    ? `event: terminal\ndata: ${JSON.stringify({ orderId, status: order.status })}\n\n`
-    : `event: heartbeat\ndata: ${JSON.stringify({ orderId, status: order.status, canCancel: order.canCancel, cancelWindowEndsAt: order.cancelWindowEndsAt })}\n\nretry: 3000\n\n`;
-  return new Response(`${payload}${tail}`, {
-    headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
+  let lastId = Number(c.req.header("last-event-id") ?? "0") || 0;
+  // Validate ownership & initial state synchronously so errors return proper JSON status
+  const initialOrder = await trackOrder(c.env.DB, auth.user, orderId, getNow(c.env));
+
+  const encoder = new TextEncoder();
+  let closed = false;
+  const stream = new ReadableStream({
+    async start(controller) {
+      const write = (chunk: string) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(chunk));
+        } catch {
+          closed = true;
+        }
+      };
+      const emitOrder = (order: typeof initialOrder) => {
+        const unseen = order.events.filter((e) => Number(e.seq) > lastId);
+        for (const e of unseen) {
+          lastId = Math.max(lastId, Number(e.seq));
+          write(
+            `id: ${e.seq}\nevent: order_update\ndata: ${JSON.stringify({ ...e, orderId, orderStatus: order.status, canCancel: order.canCancel, cancelWindowEndsAt: order.cancelWindowEndsAt, etaMinutes: order.etaMinutes, delayedExtraMinutes: order.delayedExtraMinutes })}\n\n`,
+          );
+        }
+        const isTerminal = order.status === "DELIVERED" || order.status === "CANCELLED";
+        if (isTerminal) {
+          write(`event: terminal\ndata: ${JSON.stringify({ orderId, status: order.status })}\n\n`);
+          return true;
+        }
+        write(
+          `event: heartbeat\ndata: ${JSON.stringify({ orderId, status: order.status, canCancel: order.canCancel, cancelWindowEndsAt: order.cancelWindowEndsAt })}\n\n`,
+        );
+        return false;
+      };
+
+      try {
+        write("retry: 4000\n\n");
+        if (emitOrder(initialOrder)) {
+          if (!closed) controller.close();
+          closed = true;
+          return;
+        }
+        // Hold stream open cleanly up to ~20s (5 checks × 4s) to slash reconnect churn on Workers Free Tier
+        for (let tick = 0; tick < 5 && !closed; tick += 1) {
+          await new Promise((r) => setTimeout(r, 4000));
+          if (closed) break;
+          const next = await trackOrder(c.env.DB, auth.user, orderId, getNow(c.env));
+          if (emitOrder(next)) break;
+        }
+      } catch {
+        // stream client disconnected or transient read failed; browser will reconnect with Last-Event-ID
+      } finally {
+        if (!closed) {
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
+          closed = true;
+        }
+      }
+    },
+    cancel() {
+      closed = true;
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
   });
 });
 

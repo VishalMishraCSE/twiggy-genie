@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { IconEye } from "@/components/Icons";
 import { ApiClientError, apiFetch } from "@/lib/api";
+import { formatDiet } from "@/lib/format";
 import type { SafeUser } from "@/lib/types";
 
 const DEMO_USERS = [
@@ -131,7 +132,7 @@ export default function LoginPage() {
                 className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)]/80 px-3 py-2 text-left text-xs transition hover:border-[var(--plum-text)]"
               >
                 <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${d.badge}`}>
-                  {d.diet}
+                  {formatDiet(d.diet)}
                 </span>
                 <span className="text-[var(--text)]">{d.label}</span>
               </button>

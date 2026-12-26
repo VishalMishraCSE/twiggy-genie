@@ -169,11 +169,12 @@ export function buildCompactUiData(
       },
     };
   }
-  if (toolName === "place_order" && data.order && typeof data.order === "object") {
-    const o = data.order as Record<string, unknown>;
+  if (toolName === "place_order") {
+    const o = (data.order && typeof data.order === "object" ? data.order : data) as Record<string, unknown>;
+    if (!o.id) return null;
     return {
       kind: "order_status",
-      orderId: String(o.id ?? ""),
+      orderId: String(o.id),
       restaurantName: String(o.restaurantName ?? ""),
       status: String(o.status ?? "PLACED"),
       totalPaise: Number(o.totalPaise ?? 0),

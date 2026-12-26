@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { IconClock } from "@/components/Icons";
 import { API_BASE_URL, ApiClientError, apiFetch, formatRupees } from "@/lib/api";
@@ -34,6 +34,10 @@ export function OrderDetailClient() {
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const statusRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    statusRef.current = order?.status;
+  }, [order?.status]);
 
   const loadOrder = useCallback(async () => {
     if (!user || !id) return;
@@ -78,7 +82,7 @@ export function OrderDetailClient() {
       setStreamStatus("live");
       try {
         const d = JSON.parse((ev as MessageEvent).data) as { status?: string };
-        if (d.status && order && d.status !== order.status) void loadOrder();
+        if (d.status && statusRef.current && d.status !== statusRef.current) void loadOrder();
       } catch {
         // ignore parse error
       }
@@ -96,7 +100,7 @@ export function OrderDetailClient() {
       if (es.readyState === EventSource.CLOSED) setStreamStatus("connecting");
     };
     return () => es.close();
-  }, [user, id, isTerminal, loadOrder, order?.status]);
+  }, [user, id, isTerminal, loadOrder]);
 
   const handleCancel = async () => {
     if (!order) return;
@@ -230,7 +234,7 @@ export function OrderDetailClient() {
           <p className="mt-4 flex items-center gap-2 rounded-xl border border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] px-3 py-2 text-xs font-medium text-[var(--turmeric-text)] tabular-nums">
             <IconClock className="h-4 w-4 shrink-0" />
             <span>
-              Cancel available for <strong>{formatCountdown(cancelRemainingMs)}</strong> (while Placed or Accepted, per server schedule).
+              Cancel available for <strong>{formatCountdown(cancelRemainingMs)}</strong> at {speedIs4x ? "4× demo speed" : "1× speed"} (while Placed or Accepted, per server schedule).
             </span>
           </p>
         )}
