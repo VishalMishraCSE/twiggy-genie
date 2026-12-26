@@ -28,7 +28,26 @@ import {
   type OrderSchedule,
   type OrderStatus,
 } from "@twiggy/core";
-import { hashPassword, randomToken, sha256Hex, timingSafeEqualStr, verifyPassword } from "./crypto.js";
+import { hashPassword, needsPasswordRehash, randomToken, sha256Hex, timingSafeEqualStr, verifyPassword } from "./crypto.js";
+
+/**
+ * Retries transient D1 read errors briefly (never blind-retries writes!).
+ */
+export async function d1ReadWithRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient = /D1_ERROR|overloaded|reset|timeout|temporar|network|unavailable/i.test(msg);
+      if (!isTransient || attempt === maxRetries) throw err;
+      await new Promise((r) => setTimeout(r, 80 * (attempt + 1) + Math.floor(Math.random() * 40)));
+    }
+  }
+  throw lastErr;
+}
 
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -209,12 +228,22 @@ export async function signup(
 }
 
 export async function login(db: D1Database, email: string, password: string, now: Date) {
-  const row = await db
-    .prepare("SELECT * FROM users WHERE email = ?")
-    .bind(email.trim().toLowerCase())
-    .first<UserRow>();
+  const row = await d1ReadWithRetry(() =>
+    db
+      .prepare("SELECT * FROM users WHERE email = ?")
+      .bind(email.trim().toLowerCase())
+      .first<UserRow>(),
+  );
   if (!row || !(await verifyPassword(password, row.password_hash))) {
     throw new TwiggyDomainError("UNAUTHENTICATED", "Invalid email or password.", "Check your credentials.");
+  }
+  // Transparently upgrade weaker legacy PBKDF2 hashes (<100k) to 100,000 iterations inside AuthDO
+  if (needsPasswordRehash(row.password_hash)) {
+    const upgradedHash = await hashPassword(password);
+    await db
+      .prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+      .bind(upgradedHash, now.toISOString(), row.id)
+      .run();
   }
   const session = await createSession(db, row.id, now);
   return { user: mapUser(row), ...session };
@@ -222,14 +251,45 @@ export async function login(db: D1Database, email: string, password: string, now
 
 export async function authBySession(db: D1Database, raw: string | undefined, now: Date) {
   if (!raw) return null;
-  const row = await db
-    .prepare(
-      "SELECT s.id AS session_id, s.csrf_token_hash, s.expires_at, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.revoked_at IS NULL",
-    )
-    .bind(await sha256Hex(raw))
-    .first<UserRow & { session_id: string; csrf_token_hash: string; expires_at: string }>();
+  const hash = await sha256Hex(raw);
+  const row = await d1ReadWithRetry(() =>
+    db
+      .prepare(
+        "SELECT s.id AS session_id, s.csrf_token_hash, s.expires_at, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.revoked_at IS NULL",
+      )
+      .bind(hash)
+      .first<UserRow & { session_id: string; csrf_token_hash: string; expires_at: string }>(),
+  );
   if (!row || new Date(row.expires_at).getTime() <= now.getTime()) return null;
   return { user: mapUser(row), csrfTokenHash: row.csrf_token_hash, sessionId: row.session_id };
+}
+
+/**
+ * Daily maintenance cleanup: deletes expired tokens, sessions, confirmations,
+ * group orders, stale empty carts (>7 days), and old eval-only users (>24h).
+ * Explicitly preserves demo accounts (demo.*) and all regular users (role = 'user').
+ */
+export async function cleanupExpiredData(db: D1Database, now: Date): Promise<Record<string, number>> {
+  const nowIso = now.toISOString();
+  const oneDayAgoIso = new Date(now.getTime() - 24 * 60 * 60_000).toISOString();
+  const sevenDaysAgoIso = new Date(now.getTime() - 7 * 24 * 60 * 60_000).toISOString();
+  const results = await db.batch<{ meta?: { changes?: number } }>([
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)").bind(nowIso, oneDayAgoIso),
+    db.prepare("DELETE FROM mcp_tokens WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)").bind(nowIso, oneDayAgoIso),
+    db.prepare("DELETE FROM order_confirmations WHERE expires_at <= ? OR (consumed_at IS NOT NULL AND consumed_at <= ?)").bind(nowIso, oneDayAgoIso),
+    db.prepare("DELETE FROM group_orders WHERE expires_at <= ?").bind(nowIso),
+    db.prepare("DELETE FROM carts WHERE updated_at <= ? AND id NOT IN (SELECT DISTINCT cart_id FROM cart_items)").bind(sevenDaysAgoIso),
+    db.prepare("DELETE FROM users WHERE role = 'eval' AND email NOT LIKE 'demo.%' AND created_at <= ?").bind(oneDayAgoIso),
+  ]);
+  const ch = (i: number) => Number(results[i]?.meta?.changes ?? 0);
+  return {
+    sessionsDeleted: ch(0),
+    tokensDeleted: ch(1),
+    confirmationsDeleted: ch(2),
+    groupsDeleted: ch(3),
+    emptyCartsDeleted: ch(4),
+    evalUsersDeleted: ch(5),
+  };
 }
 
 export async function verifyCsrf(
@@ -329,10 +389,12 @@ let catalogCache: {
 async function getCatalog(db: D1Database) {
   const nowMs = Date.now();
   if (catalogCache && catalogCache.expiresAt > nowMs) return catalogCache;
-  const [rRes, dRes] = await Promise.all([
-    db.prepare("SELECT * FROM restaurants ORDER BY rating DESC, id ASC").all<RestaurantRow>(),
-    db.prepare("SELECT * FROM dishes ORDER BY id ASC").all<DishRow>(),
-  ]);
+  const [rRes, dRes] = await d1ReadWithRetry(() =>
+    Promise.all([
+      db.prepare("SELECT * FROM restaurants ORDER BY rating DESC, id ASC").all<RestaurantRow>(),
+      db.prepare("SELECT * FROM dishes ORDER BY id ASC").all<DishRow>(),
+    ]),
+  );
   const restaurantById = new Map<string, RestaurantRow>();
   const restaurantsByCity = new Map<string, RestaurantRow[]>();
   for (const r of rRes.results) {

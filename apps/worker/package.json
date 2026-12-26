@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --minify --format=esm --target=es2022 --platform=neutral --conditions=workerd,worker,browser,import --main-fields=module,main --external:node:* --outfile=dist/worker.js",
+    "build": "esbuild src/index.ts --bundle --minify --format=esm --target=es2022 --platform=neutral --conditions=workerd,worker,browser,import --main-fields=module,main --external:node:* --external:cloudflare:* --outfile=dist/worker.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "echo \"Worker tested via live smoke checks\""
+    "test": "vitest run"
   },
   "dependencies": {
     "@ai-sdk/google": "4.0.149",

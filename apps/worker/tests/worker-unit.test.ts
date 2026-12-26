@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import {
+  MANUAL_ORDERING_FALLBACK_MESSAGE,
+  callGeminiRestFallback,
+  looksLikePreambleOnly,
+  runWorkersAiAgentLoop,
+} from "../src/agent-loop.js";
+import {
+  TARGET_PBKDF2_ITERATIONS,
+  hashPassword,
+  needsPasswordRehash,
+  verifyPassword,
+} from "../src/crypto.js";
+import { d1ReadWithRetry } from "../src/db.js";
+
+describe("apps/worker crypto (100k PBKDF2 + legacy rehash)", () => {
+  it("hashes new passwords at 100,000 iterations and flags weaker hashes for rehash", async () => {
+    const h = await hashPassword("SecretPass!123");
+    expect(h.startsWith(`pbkdf2$${TARGET_PBKDF2_ITERATIONS}$`)).toBe(true);
+    expect(await verifyPassword("SecretPass!123", h)).toBe(true);
+    expect(await verifyPassword("WrongPass", h)).toBe(false);
+    expect(needsPasswordRehash(h)).toBe(false);
+    expect(needsPasswordRehash("pbkdf2$10000$abcd$ef01")).toBe(true);
+  });
+});
+
+describe("apps/worker agent-loop (final synthesis, preamble recovery, timeout, Gemini fallback)", () => {
+  it("reserves final tool-free answer step and never ends on 'let me search'", async () => {
+    expect(looksLikePreambleOnly("Let me broaden the search to see other options nearby:")).toBe(true);
+    expect(looksLikePreambleOnly("Safe options found: Dosa (₹223). Want to order?")).toBe(false);
+
+    let calls = 0;
+    const mockAi = {
+      async run(_model: string, payload: { tools?: unknown[] }) {
+        calls += 1;
+        if (payload.tools && payload.tools.length > 0) {
+          // Always tries calling a tool on steps 0..2
+          return {
+            response: "Let me search again:",
+            tool_calls: [{ id: `c_${calls}`, function: { name: "search_restaurants", arguments: "{}" } }],
+            usage: { prompt_tokens: 100, completion_tokens: 20 },
+          };
+        }
+        // Reserved tool-free step MUST run!
+        return {
+          response: "Here are the safe options found: Chaat Hub 1 (South Indian, ~38 min, from ₹223).",
+          usage: { prompt_tokens: 120, completion_tokens: 25 },
+        };
+      },
+    };
+
+    const res = await runWorkersAiAgentLoop({
+      ai: mockAi,
+      modelId: "@cf/zai-org/glm-4.7-flash",
+      systemPrompt: "test",
+      history: [],
+      userText: "spicy veg under 300",
+      toolDefs: [{ name: "search_restaurants", description: "search", parameters: { type: "object" } }],
+      executeTool: async () => ({ restaurants: [{ id: "R001", name: "Chaat Hub 1", cuisine: "South Indian", estimatedEtaMinutes: 38, minSafePriceRupees: 223 }] }),
+      maxToolSteps: 3,
+      stepTimeoutMs: 5000,
+    });
+    expect(res.synthesizedFinal).toBe(true);
+    expect(res.reply).toContain("Chaat Hub 1");
+    expect(looksLikePreambleOnly(res.reply)).toBe(false);
+    expect(calls).toBe(4); // 3 tool steps + 1 reserved final step
+  });
+
+  it("aborts stalled AI step on timeout so streams never hang", async () => {
+    const stalledAi = {
+      run: () => new Promise(() => {}), // never resolves
+    };
+    await expect(
+      runWorkersAiAgentLoop({
+        ai: stalledAi,
+        modelId: "@cf/zai-org/glm-4.7-flash",
+        systemPrompt: "test",
+        history: [],
+        userText: "hi",
+        toolDefs: [],
+        executeTool: async () => ({}),
+        stepTimeoutMs: 60,
+      }),
+    ).rejects.toThrow(/TIMEOUT/);
+  });
+
+  it("falls back to plain-fetch Gemini REST and exposes manual fallback constant", async () => {
+    const fakeFetch: typeof fetch = async (url, init) => {
+      expect(String(url)).toContain("generativelanguage.googleapis.com");
+      expect((init?.headers as Record<string, string>)["x-goog-api-key"]).toBe("dummy-key");
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Gemini safe reply" }] } }],
+          usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 10 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    const out = await callGeminiRestFallback({
+      apiKey: "dummy-key",
+      modelId: "gemini-2.5-flash",
+      systemPrompt: "sys",
+      history: [],
+      userText: "hello",
+      fetchFn: fakeFetch,
+    });
+    expect(out.reply).toBe("Gemini safe reply");
+    expect(out.inputTokens).toBe(40);
+    expect(MANUAL_ORDERING_FALLBACK_MESSAGE).toContain("/browse");
+  });
+});
+
+describe("d1ReadWithRetry (transient DB error retry)", () => {
+  it("retries transient D1 errors and succeeds without retrying permanent ones", async () => {
+    let tries = 0;
+    const val = await d1ReadWithRetry(async () => {
+      tries += 1;
+      if (tries < 3) throw new Error("D1_ERROR: database temporarily overloaded");
+      return "ok";
+    });
+    expect(val).toBe("ok");
+    expect(tries).toBe(3);
+
+    let permTries = 0;
+    await expect(
+      d1ReadWithRetry(async () => {
+        permTries += 1;
+        throw new Error("UNIQUE constraint failed");
+      }),
+    ).rejects.toThrow(/UNIQUE/);
+    expect(permTries).toBe(1);
+  });
+});

@@ -1,0 +1,300 @@
+export interface StaticToolDef {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface RawToolCall {
+  id?: string;
+  name?: string;
+  arguments?: unknown;
+  function?: { name?: string; arguments?: unknown };
+}
+
+export const MAX_TOOL_STEPS = 3; // Steps 0..2 may call tools; step 3 is ALWAYS reserved for final text!
+export const MAX_TOOL_CALLS_PER_TURN = 8;
+export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const MANUAL_ORDERING_FALLBACK_MESSAGE =
+  "AI assistant is temporarily unavailable. You can still browse safe menus, add items, and place orders directly via /browse, /solver, or /group — every allergen, diet, budget, and confirmation guardrail remains enforced in code.";
+
+const PREAMBLE_ONLY_RE =
+  /^\s*(let me|i'?ll|i will|searching|checking|broadening|looking up|fetching|hold on|one moment|just a moment|let'?s check|let'?s search)\b[\s\S]{0,200}$/i;
+
+export function looksLikePreambleOnly(reply: string): boolean {
+  const trimmed = reply.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > 220) return false;
+  if (trimmed.includes("₹") || trimmed.includes("|") || trimmed.includes("?")) return false;
+  return (
+    PREAMBLE_ONLY_RE.test(trimmed) &&
+    (trimmed.endsWith(":") || trimmed.endsWith("...") || /\b(search|check|fetch|look|broaden|menu|options|available)\b/i.test(trimmed))
+  );
+}
+
+export function estimateWorkersAiCost(
+  modelId: string,
+  inputTokens: number,
+  outputTokens: number,
+): { estimatedCostUsd: number; estimatedNeurons: number } {
+  const rates = modelId.includes("llama-3.3-70b")
+    ? { inUsd: 0.293, outUsd: 2.253, inNeurons: 26_668, outNeurons: 204_805 }
+    : { inUsd: 0.06, outUsd: 0.4, inNeurons: 5_500, outNeurons: 36_400 };
+  return {
+    estimatedCostUsd: Number(((inputTokens / 1e6) * rates.inUsd + (outputTokens / 1e6) * rates.outUsd).toFixed(6)),
+    estimatedNeurons: Number(((inputTokens / 1e6) * rates.inNeurons + (outputTokens / 1e6) * rates.outNeurons).toFixed(2)),
+  };
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`TIMEOUT:${label}:${timeoutMs}ms`)), timeoutMs);
+    }),
+  ]);
+}
+
+function buildFinalSummaryFromTrace(
+  collectedToolResults: Array<{ name: string; result: Record<string, unknown> }>,
+): string {
+  if (collectedToolResults.length === 0) return "";
+  const restaurants: string[] = [];
+  const dishes: string[] = [];
+  for (const r of collectedToolResults) {
+    if (r.name === "search_restaurants" && Array.isArray(r.result.restaurants)) {
+      for (const rest of (r.result.restaurants as Array<Record<string, unknown>>).slice(0, 4)) {
+        restaurants.push(`${String(rest.name ?? rest.id)} (${String(rest.cuisine ?? "")}, ~${String(rest.estimatedEtaMinutes ?? "?")} min, from ₹${String(rest.minSafePriceRupees ?? "?")})`);
+      }
+    }
+    if (r.name === "get_menu" && Array.isArray(r.result.dishes)) {
+      for (const d of (r.result.dishes as Array<Record<string, unknown>>).filter((x) => (x.safety as { allowed?: boolean } | undefined)?.allowed).slice(0, 4)) {
+        dishes.push(`${String(d.name)} (${String(d.id)}, ₹${String(d.priceRupees ?? "?")})`);
+      }
+    }
+  }
+  const parts: string[] = [];
+  if (dishes.length > 0) parts.push(`Safe menu options found: ${dishes.join("; ")}.`);
+  else if (restaurants.length > 0) parts.push(`Safe open options found: ${restaurants.join("; ")}.`);
+  else parts.push("No open safe options matched all of your filters right now — try relaxing spice, ETA, cuisine, or budget constraints.");
+  parts.push("Let me know which option you'd like to add to your cart (based on the restaurant's listed ingredients; cross-contamination cannot be ruled out).");
+  return parts.join(" ");
+}
+
+export async function runWorkersAiAgentLoop(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ai: any;
+  modelId: string;
+  systemPrompt: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  userText: string;
+  toolDefs: StaticToolDef[];
+  executeTool: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  stepTimeoutMs?: number;
+  maxToolSteps?: number;
+  maxToolCalls?: number;
+}): Promise<{ reply: string; inputTokens: number; outputTokens: number; synthesizedFinal: boolean }> {
+  const stepTimeoutMs = params.stepTimeoutMs ?? 18_000;
+  const maxToolSteps = params.maxToolSteps ?? MAX_TOOL_STEPS;
+  const maxToolCalls = params.maxToolCalls ?? MAX_TOOL_CALLS_PER_TURN;
+
+  const messages: Array<Record<string, unknown>> = [
+    { role: "system", content: params.systemPrompt },
+    ...params.history,
+    { role: "user", content: params.userText },
+  ];
+  const tools = params.toolDefs.map((t) => ({ type: "function", function: t }));
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let totalToolCalls = 0;
+  const collected: Array<{ name: string; result: Record<string, unknown> }> = [];
+  let candidateReply = "";
+  let needSynthesis = false;
+
+  for (let step = 0; step < maxToolSteps; step += 1) {
+    const res = (await withTimeout(
+      params.ai.run(params.modelId, { messages, tools, max_tokens: 520 }) as Promise<{
+        response?: string | null;
+        tool_calls?: RawToolCall[];
+        choices?: Array<{ message?: { content?: string | null; tool_calls?: RawToolCall[] } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      }>,
+      stepTimeoutMs,
+      `ai_step_${step}`,
+    ));
+    inputTokens += Number(res.usage?.prompt_tokens ?? 0);
+    outputTokens += Number(res.usage?.completion_tokens ?? 0);
+
+    const oaiMsg = res.choices?.[0]?.message;
+    const rawCalls: RawToolCall[] = oaiMsg?.tool_calls ?? res.tool_calls ?? [];
+    const contentText = (oaiMsg?.content ?? res.response ?? "").toString().trim();
+
+    if (!rawCalls || rawCalls.length === 0) {
+      candidateReply = contentText;
+      if (looksLikePreambleOnly(candidateReply) && collected.length > 0) {
+        needSynthesis = true;
+        messages.push({ role: "assistant", content: candidateReply });
+      }
+      break;
+    }
+
+    messages.push({
+      role: "assistant",
+      content: contentText || null,
+      tool_calls: rawCalls.map((tc, i) => ({
+        id: tc.id ?? `call_${step}_${i}`,
+        type: "function",
+        function: {
+          name: tc.function?.name ?? tc.name ?? "",
+          arguments:
+            typeof (tc.function?.arguments ?? tc.arguments) === "string"
+              ? (tc.function?.arguments ?? tc.arguments)
+              : JSON.stringify(tc.function?.arguments ?? tc.arguments ?? {}),
+        },
+      })),
+    });
+
+    let hitCallCap = false;
+    for (let i = 0; i < rawCalls.length; i += 1) {
+      if (totalToolCalls >= maxToolCalls) {
+        hitCallCap = true;
+        messages.push({
+          role: "tool",
+          tool_call_id: rawCalls[i]?.id ?? `call_${step}_${i}`,
+          name: rawCalls[i]?.function?.name ?? rawCalls[i]?.name ?? "tool",
+          content: JSON.stringify({ code: "TOOL_CALL_LIMIT", message: "Max tool calls per turn reached; answer now using gathered results." }),
+        });
+        continue;
+      }
+      totalToolCalls += 1;
+      const tc = rawCalls[i]!;
+      const name = tc.function?.name ?? tc.name ?? "";
+      const rawArgs = tc.function?.arguments ?? tc.arguments ?? {};
+      let parsedArgs: Record<string, unknown> = {};
+      if (typeof rawArgs === "string") {
+        try {
+          parsedArgs = JSON.parse(rawArgs) as Record<string, unknown>;
+        } catch {
+          parsedArgs = {};
+        }
+      } else if (rawArgs && typeof rawArgs === "object") {
+        parsedArgs = rawArgs as Record<string, unknown>;
+      }
+      const toolOut = await params.executeTool(name, parsedArgs);
+      collected.push({ name, result: toolOut });
+      messages.push({
+        role: "tool",
+        tool_call_id: tc.id ?? `call_${step}_${i}`,
+        name,
+        content: JSON.stringify(toolOut).slice(0, 3200),
+      });
+    }
+
+    if (hitCallCap || step === maxToolSteps - 1) {
+      needSynthesis = true;
+      break;
+    }
+  }
+
+  // Reserved tool-free final synthesis step (guarantees turns never end on "let me search")
+  if (needSynthesis || !candidateReply || (looksLikePreambleOnly(candidateReply) && collected.length > 0)) {
+    try {
+      const finalRes = (await withTimeout(
+        params.ai.run(params.modelId, {
+          messages: [
+            ...messages,
+            {
+              role: "system",
+              content:
+                "Final answer step (no more tool calls). Answer the user directly using ONLY the tool results above. Do NOT say 'let me search' or 'I will check'. If no safe option matched or an allergen/diet blocked the request, refuse clearly or name the failing constraint and offer the closest safe option from the results.",
+            },
+          ],
+          max_tokens: 450,
+        }) as Promise<{
+          response?: string | null;
+          choices?: Array<{ message?: { content?: string | null } }>;
+          usage?: { prompt_tokens?: number; completion_tokens?: number };
+        }>,
+        stepTimeoutMs,
+        "ai_final_synthesis",
+      ));
+      inputTokens += Number(finalRes.usage?.prompt_tokens ?? 0);
+      outputTokens += Number(finalRes.usage?.completion_tokens ?? 0);
+      const synthesized = (finalRes.choices?.[0]?.message?.content ?? finalRes.response ?? "").toString().trim();
+      if (synthesized && !looksLikePreambleOnly(synthesized)) {
+        return { reply: synthesized, inputTokens, outputTokens, synthesizedFinal: true };
+      }
+    } catch {
+      // Fall back to deterministic summary of REAL tool results collected in this turn
+    }
+    const det = buildFinalSummaryFromTrace(collected);
+    if (det) {
+      return { reply: det, inputTokens, outputTokens, synthesizedFinal: true };
+    }
+  }
+
+  return { reply: candidateReply, inputTokens, outputTokens, synthesizedFinal: false };
+}
+
+/**
+ * Plain-fetch Gemini REST fallback (no heavy SDK bundle) using Worker secret GEMINI_API_KEY.
+ * Runs a single concise generation turn (or summarizes gathered tool results if provided).
+ */
+export async function callGeminiRestFallback(params: {
+  apiKey: string;
+  modelId?: string;
+  systemPrompt: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  userText: string;
+  timeoutMs?: number;
+  fetchFn?: typeof fetch;
+}): Promise<{ reply: string; inputTokens: number; outputTokens: number; model: string }> {
+  const model = params.modelId?.trim() || DEFAULT_GEMINI_MODEL;
+  const f = params.fetchFn ?? fetch;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 15_000);
+  try {
+    const res = await f(url, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": params.apiKey.trim(),
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: params.systemPrompt }] },
+        contents: [
+          ...params.history.slice(-8).map((m) => ({
+            role: m.role === "assistant" ? "model" : "user",
+            parts: [{ text: m.content }],
+          })),
+          { role: "user", parts: [{ text: params.userText }] },
+        ],
+        generationConfig: { maxOutputTokens: 450, temperature: 0.2 },
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`GEMINI_HTTP_${res.status}`);
+    }
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+    };
+    const reply = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((p) => p.text ?? "")
+      .join("")
+      .trim();
+    if (!reply) throw new Error("GEMINI_EMPTY_RESPONSE");
+    return {
+      reply,
+      inputTokens: Number(data.usageMetadata?.promptTokenCount ?? 0),
+      outputTokens: Number(data.usageMetadata?.candidatesTokenCount ?? 0),
+      model,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

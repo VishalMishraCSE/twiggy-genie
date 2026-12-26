@@ -1,11 +1,11 @@
 /**
- * WebCrypto helpers tuned for Cloudflare Workers Free Plan (10 ms CPU budget).
- * PBKDF2-SHA256 executes in native BoringSSL inside workerd.
- * New hashes use 10,000 iterations to stay under the Free Plan CPU limit and avoid
- * Error 1102 HTML 500s on signup/login (verifyPassword still accepts 10k-600k for
- * existing seeded accounts). Reference apps/server (Node) uses argon2id.
+ * WebCrypto helpers for Cloudflare Workers.
+ * Password hashing runs inside SQLite-backed AuthDO (30s CPU budget on Free Plan),
+ * restoring full OWASP-aligned 100,000 PBKDF2-SHA256 iterations.
+ * Weaker legacy hashes (10k-<100k) are transparently rehashed on login.
+ * Reference apps/server (Node) retains argon2id.
  */
-const DEFAULT_PBKDF2_ITERATIONS = 10_000;
+export const TARGET_PBKDF2_ITERATIONS = 100_000;
 const encoder = new TextEncoder();
 
 export function toHex(bytes: Uint8Array): string {
@@ -57,11 +57,18 @@ export async function hashPassword(password: string): Promise<string> {
     ["deriveBits"],
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: DEFAULT_PBKDF2_ITERATIONS, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations: TARGET_PBKDF2_ITERATIONS, hash: "SHA-256" },
     key,
     256,
   );
-  return `pbkdf2$${DEFAULT_PBKDF2_ITERATIONS}$${toHex(salt)}$${toHex(new Uint8Array(bits))}`;
+  return `pbkdf2$${TARGET_PBKDF2_ITERATIONS}$${toHex(salt)}$${toHex(new Uint8Array(bits))}`;
+}
+
+export function needsPasswordRehash(stored: string): boolean {
+  const parts = stored.split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2") return true;
+  const iterations = Number(parts[1]);
+  return !Number.isFinite(iterations) || iterations < TARGET_PBKDF2_ITERATIONS;
 }
 
 export async function verifyPassword(

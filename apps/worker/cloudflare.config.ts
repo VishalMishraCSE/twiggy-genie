@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 export default defineConfig({
@@ -7,6 +7,16 @@ export default defineConfig({
     entrypoint,
     compatibilityDate: "2026-12-26",
     compatibilityFlags: ["nodejs_compat"],
+    exports: {
+      AuthDO: exports.durableObject({ storage: "sqlite" }),
+      ChatDO: exports.durableObject({ storage: "sqlite" }),
+      McpDO: exports.durableObject({ storage: "sqlite" }),
+      RateLimitDO: exports.durableObject({ storage: "sqlite" }),
+    },
+    triggers: [
+      // Single daily cleanup Cron (03:00 UTC) — zero keep-awake pings!
+      triggers.scheduled({ schedule: "0 3 * * *" }),
+    ],
     observability: {
       enabled: true,
       logs: { enabled: true },
@@ -23,6 +33,8 @@ export default defineConfig({
         "https://twiggy-genie-web.twiggy-genie-vishal.workers.dev,http://localhost:3000,http://127.0.0.1:3000",
       ),
       SIMULATOR_SPEED_MULTIPLIER: bindings.text("4"),
+      GEMINI_MODEL: bindings.text("gemini-2.5-flash"),
+      DAILY_AI_TURN_LIMIT: bindings.text("40"),
     },
   },
 });
