@@ -26,6 +26,8 @@ export interface ConversationConstraints {
   minSpiceLevel: number | null;
   maxSpiceLevel: number | null;
   query?: string;
+  pendingCancelOrderId?: string | null;
+  pendingCancelExpiresAt?: string | null;
 }
 
 export interface ConstraintMergeResult {
@@ -87,6 +89,8 @@ export function mergeConstraintsFromMessage(
     minSpiceLevel: existing?.minSpiceLevel ?? null,
     maxSpiceLevel: existing?.maxSpiceLevel ?? null,
     query: existing?.query,
+    pendingCancelOrderId: existing?.pendingCancelOrderId ?? null,
+    pendingCancelExpiresAt: existing?.pendingCancelExpiresAt ?? null,
   };
 
   const text = message.trim();

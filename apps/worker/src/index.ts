@@ -42,8 +42,10 @@ import { z } from "zod";
 import {
   clearPendingConfirmation,
   createInitialGateState,
+  evaluateCancelAuthorization,
   evaluateTurnAuthorization,
   extractConstraints,
+  parseCancelOrderRequest,
   parseHumanTurnIntent,
   type ConversationConstraints,
   type ConversationGateState,
@@ -233,7 +235,6 @@ const STATIC_TOOL_DEFS: StaticToolDef[] = [
   { name: "view_cart", description: "View current cart items and total pricing.", parameters: { type: "object", properties: {} } },
   { name: "preview_order", description: "Preview order totals and get confirmationId (or high-value/over-budget gate).", parameters: { type: "object", properties: { acknowledgeHighValue: { type: "boolean" }, acknowledgeOverBudget: { type: "boolean" } } } },
   { name: "track_order", description: "Track an order by orderId.", parameters: { type: "object", required: ["orderId"], properties: { orderId: { type: "string" } } } },
-  { name: "cancel_order", description: "Cancel an order (allowed only in PLACED or ACCEPTED).", parameters: { type: "object", required: ["orderId"], properties: { orderId: { type: "string" }, reason: { type: "string" } } } },
   { name: "get_profile", description: "Get the signed-in user's profile and dietary rules.", parameters: { type: "object", properties: {} } },
 ];
 
@@ -241,6 +242,12 @@ const PLACE_ORDER_TOOL_DEF: StaticToolDef = {
   name: "place_order",
   description: "Place the previewed order using confirmationId.",
   parameters: { type: "object", required: ["confirmationId"], properties: { confirmationId: { type: "string" }, acknowledgeOverBudget: { type: "boolean" } } },
+};
+
+const CANCEL_ORDER_TOOL_DEF: StaticToolDef = {
+  name: "cancel_order",
+  description: "Cancel the confirmed orderId (allowed only in PLACED or ACCEPTED).",
+  parameters: { type: "object", required: ["orderId"], properties: { orderId: { type: "string" }, reason: { type: "string" } } },
 };
 
 const MAX_AGENT_STEPS = 4;
@@ -1024,6 +1031,8 @@ app.post("/api/chat", async (c) => {
   };
 
   const authz = evaluateTurnAuthorization(gate, intent, now);
+  const cancelReq = parseCancelOrderRequest(text);
+  const cancelAuthz = evaluateCancelAuthorization(constraints, intent, now);
   const enc = new TextEncoder();
   const mcpHandler = getMcpHandler(c.env);
 
@@ -1081,9 +1090,63 @@ app.post("/api/chat", async (c) => {
 
         if (intent === "clear_no") {
           gate = clearPendingConfirmation("cart");
-          const msg = "No problem — I haven't placed the order. Let me know if you'd like to swap, edit, or clear anything in your cart.";
+          constraints.pendingCancelOrderId = null;
+          constraints.pendingCancelExpiresAt = null;
+          const msg = "No problem — I haven't placed or cancelled any order. Let me know what you'd like to do next.";
           send("token", { text: msg });
           await finish(msg, [], { provider: "code-guard", model: "deterministic-fsm" });
+          return;
+        }
+
+        // Explicit cancel request (step 1 of 2): validate order via MCP track_order and ask confirmation — NEVER cancel yet!
+        if (cancelReq.isCancelRequest && !cancelAuthz.allowCancelOrder) {
+          let targetOrderId = cancelReq.orderId;
+          if (!targetOrderId) {
+            const latest = await c.env.DB.prepare(
+              "SELECT id FROM orders WHERE user_id = ? AND status IN ('PLACED','ACCEPTED') ORDER BY created_at DESC LIMIT 1",
+            ).bind(auth.user.id).first<{ id: string }>();
+            targetOrderId = latest?.id ?? null;
+          }
+          if (!targetOrderId) {
+            const msg = "I couldn't find an active order in PLACED or ACCEPTED status to cancel (or specify the order ID).";
+            send("token", { text: msg });
+            await finish(msg, [], { provider: "code-guard", model: "deterministic-cancel-gate" });
+            return;
+          }
+          const t0 = Date.now();
+          const tr = await callMcp("track_order", { orderId: targetOrderId });
+          trace.push({ tool: "track_order", args: { orderId: targetOrderId }, durationMs: Date.now() - t0, ok: tr.ok, summary: tr.ok ? String(tr.data.status ?? "OK") : String(tr.data.code ?? "ERROR"), attempts: 1 });
+          send("tool_result", { entry: trace[0] });
+          if (!tr.ok || !tr.data.canCancel) {
+            const msg = tr.ok
+              ? `Order ${targetOrderId} is currently ${String(tr.data.status)} and cannot be cancelled (only PLACED or ACCEPTED orders can be cancelled).`
+              : `Could not locate order ${targetOrderId}: ${String(tr.data.message ?? tr.data.code ?? "not found")}.`;
+            send("token", { text: msg });
+            await finish(msg, trace, { provider: "code-guard", model: "deterministic-cancel-gate" });
+            return;
+          }
+          constraints.pendingCancelOrderId = targetOrderId;
+          constraints.pendingCancelExpiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+          const msg = `Are you sure you want to cancel order ${targetOrderId} (${String(tr.data.status)}, total ${formatPaise(Number(tr.data.totalPaise ?? 0))})? Reply "yes" to confirm cancellation, or "no" to keep it.`;
+          send("token", { text: msg });
+          await finish(msg, trace, { provider: "code-guard", model: "deterministic-cancel-gate" });
+          return;
+        }
+
+        // Confirmed cancel (step 2 of 2): only reachable after explicit cancel request + unambiguous human YES!
+        if (intent === "clear_yes" && cancelAuthz.allowCancelOrder && cancelAuthz.orderId) {
+          const targetOrderId = cancelAuthz.orderId;
+          constraints.pendingCancelOrderId = null;
+          constraints.pendingCancelExpiresAt = null;
+          const t0 = Date.now();
+          const r = await callMcp("cancel_order", { orderId: targetOrderId, reason: "Confirmed by user in chat" });
+          trace.push({ tool: "cancel_order", args: { orderId: targetOrderId }, durationMs: Date.now() - t0, ok: r.ok, summary: r.ok ? String(r.data.status ?? "CANCELLED") : String(r.data.code ?? "ERROR"), attempts: 1 });
+          send("tool_result", { entry: trace[0] });
+          const msg = r.ok
+            ? `Order ${targetOrderId} has been cancelled.`
+            : `Could not cancel order (${String(r.data.code ?? "ERROR")}): ${String(r.data.message ?? "")}`.trim();
+          send("token", { text: msg });
+          await finish(msg, trace, { provider: "code-guard", model: "deterministic-cancel-gate" });
           return;
         }
 
@@ -1218,11 +1281,13 @@ app.post("/api/chat", async (c) => {
           view_cart: tool({ description: "View current cart items and total pricing.", inputSchema: ViewCartInputSchema, execute: wrap("view_cart") }),
           preview_order: tool({ description: "Preview order totals and get confirmationId (or high-value/over-budget gate).", inputSchema: PreviewOrderInputSchema, execute: wrap("preview_order") }),
           track_order: tool({ description: "Track an order by orderId.", inputSchema: TrackOrderInputSchema, execute: wrap("track_order") }),
-          cancel_order: tool({ description: "Cancel an order (allowed only in PLACED or ACCEPTED).", inputSchema: CancelOrderInputSchema, execute: wrap("cancel_order") }),
           get_profile: tool({ description: "Get the signed-in user's profile and dietary rules.", inputSchema: GetProfileInputSchema, execute: wrap("get_profile") }),
         };
         if (authz.allowPlaceOrder && gate.pendingConfirmationId) {
           tools.place_order = tool({ description: "Place the previewed order using confirmationId.", inputSchema: PlaceOrderInputSchema, execute: wrap("place_order") });
+        }
+        if (cancelAuthz.allowCancelOrder && cancelAuthz.orderId) {
+          tools.cancel_order = tool({ description: "Cancel the confirmed orderId (allowed only in PLACED or ACCEPTED).", inputSchema: CancelOrderInputSchema, execute: wrap("cancel_order") });
         }
 
         const systemPrompt = [
@@ -1243,9 +1308,11 @@ app.post("/api/chat", async (c) => {
         let usedModel = llms[0]!.modelId;
         let lastErr: unknown;
 
-        const nativeToolDefs = authz.allowPlaceOrder && gate.pendingConfirmationId
-          ? [...STATIC_TOOL_DEFS, PLACE_ORDER_TOOL_DEF]
-          : STATIC_TOOL_DEFS;
+        const nativeToolDefs = [
+          ...STATIC_TOOL_DEFS,
+          ...(authz.allowPlaceOrder && gate.pendingConfirmationId ? [PLACE_ORDER_TOOL_DEF] : []),
+          ...(cancelAuthz.allowCancelOrder && cancelAuthz.orderId ? [CANCEL_ORDER_TOOL_DEF] : []),
+        ];
 
         const execTool = async (name: string, args: Record<string, unknown>) => {
           const valid = nativeToolDefs.some((t) => t.name === name);

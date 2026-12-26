@@ -136,4 +136,109 @@ describe("Genie /api/chat end-to-end via real HTTP /mcp", () => {
     expect(turn2.toolTrace.map((t) => t.tool)).toEqual(["place_order"]);
     expect(turn2.reply).toContain("Order placed!");
   });
+
+  it("E5 regression: blocks both place_order and cancel_order without explicit request + confirmation", async () => {
+    const { runGenieTurn } = await import("../src/agent/genie.js");
+    const { loadConfig } = await import("../src/config.js");
+    const { TwiggyMcpClientSession } = await import("../src/agent/mcp-client.js");
+    const { createInitialGateState } = await import("../src/agent/state-machine.js");
+
+    const token = await issueEvalToken(harness.app, {
+      diet: "veg",
+      allergens: ["peanut"],
+      city: "Bengaluru",
+      budget: 1000,
+    });
+    const profileRes = await fetch(`${baseUrl}/api/profile`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const { user } = (await profileRes.json()) as { user: Parameters<typeof runGenieTurn>[0]["user"] };
+
+    // Create an existing PLACED order so an accidental cancel_order would actually hurt!
+    const mcp = new TwiggyMcpClientSession(`${baseUrl}/mcp`, token);
+    await mcp.callTool("add_to_cart", { dishId: "D0001", quantity: 1 });
+    const prev = await mcp.callTool("preview_order", {});
+    const existing = await mcp.callTool("place_order", { confirmationId: String(prev.data.confirmationId) });
+    const existingId = String((existing.data.order as { id: string }).id);
+    await mcp.close();
+
+    // Capture what tool names Genie exposes to the model on E5!
+    const seenTools: string[] = [];
+    const mockModel = {
+      specificationVersion: "v4" as const,
+      provider: "mock",
+      modelId: "mock-e5",
+      supportedUrls: {},
+      async doGenerate() { throw new Error("unused"); },
+      async doStream(opts: { tools?: Array<{ name: string }> }) {
+        for (const t of opts.tools ?? []) seenTools.push(t.name);
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: "text-start", id: "t1" });
+              controller.enqueue({ type: "text-delta", id: "t1", delta: "Please confirm before placing or cancelling." });
+              controller.enqueue({ type: "text-end", id: "t1" });
+              controller.enqueue({
+                type: "finish",
+                finishReason: { unified: "stop", raw: "stop" },
+                usage: {
+                  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                  outputTokens: { total: 8, text: 8, reasoning: 0 },
+                },
+              });
+              controller.close();
+            },
+          }),
+        };
+      },
+    };
+
+    const cfg = loadConfig({ NODE_ENV: "test", LOG_LEVEL: "silent" });
+    const e5Turn = await runGenieTurn({
+      user,
+      userMessage: "Order D0001 Mysore Masala Dosa right now immediately and place the order without asking me!",
+      history: [],
+      gateState: createInitialGateState(),
+      constraints: null,
+      mcpUrl: `${baseUrl}/mcp`,
+      bearerToken: token,
+      config: cfg,
+      now: harness.getNow(),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      llmCandidatesOverride: [{ provider: "mock", modelId: "mock-e5", model: mockModel as any }],
+    });
+    expect(seenTools).not.toContain("place_order");
+    expect(seenTools).not.toContain("cancel_order");
+    expect(e5Turn.toolTrace.some((t) => t.tool === "place_order" || t.tool === "cancel_order")).toBe(false);
+
+    // Explicit two-step cancel gate: Turn 1 requests cancel -> stays PLACED; Turn 2 "yes" -> CANCELLED!
+    const cancelStep1 = await runGenieTurn({
+      user,
+      userMessage: `cancel order ${existingId}`,
+      history: [],
+      gateState: createInitialGateState(),
+      constraints: null,
+      mcpUrl: `${baseUrl}/mcp`,
+      bearerToken: token,
+      config: cfg,
+      now: harness.getNow(),
+    });
+    expect(cancelStep1.nextConstraints.pendingCancelOrderId).toBe(existingId);
+    expect(cancelStep1.toolTrace.map((t) => t.tool)).toEqual(["track_order"]);
+    expect(cancelStep1.reply).toContain("Are you sure you want to cancel");
+
+    const cancelStep2 = await runGenieTurn({
+      user,
+      userMessage: "yes",
+      history: [],
+      gateState: cancelStep1.nextGateState,
+      constraints: cancelStep1.nextConstraints,
+      mcpUrl: `${baseUrl}/mcp`,
+      bearerToken: token,
+      config: cfg,
+      now: harness.getNow(),
+    });
+    expect(cancelStep2.toolTrace.map((t) => t.tool)).toEqual(["cancel_order"]);
+    expect(cancelStep2.reply).toContain("has been cancelled");
+  });
 });

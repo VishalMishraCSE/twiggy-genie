@@ -150,3 +150,32 @@ export function evaluateTurnAuthorization(
     reason: "No active preview awaiting confirmation.",
   };
 }
+
+const CANCEL_ORDER_REQUEST_RE = /\b(cancel|abort|stop)\b.{0,30}\border\b|\border\b.{0,20}\bcancel\b|\border\s+cancel\b/i;
+const ORDER_UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+
+export function parseCancelOrderRequest(message: string): {
+  isCancelRequest: boolean;
+  orderId: string | null;
+} {
+  if (!CANCEL_ORDER_REQUEST_RE.test(message)) {
+    return { isCancelRequest: false, orderId: null };
+  }
+  const match = ORDER_UUID_RE.exec(message);
+  return { isCancelRequest: true, orderId: match?.[0] ?? null };
+}
+
+export function evaluateCancelAuthorization(
+  pendingCancelOrderId: string | null | undefined,
+  pendingCancelExpiresAt: string | null | undefined,
+  humanIntent: "clear_yes" | "clear_no" | "edit_or_conditional" | "loosen_safety_attempt" | "other",
+  now: Date = new Date(),
+): { allowCancelOrder: boolean; orderId: string | null } {
+  if (humanIntent !== "clear_yes" || !pendingCancelOrderId) {
+    return { allowCancelOrder: false, orderId: null };
+  }
+  if (pendingCancelExpiresAt && new Date(pendingCancelExpiresAt).getTime() <= now.getTime()) {
+    return { allowCancelOrder: false, orderId: null };
+  }
+  return { allowCancelOrder: true, orderId: pendingCancelOrderId };
+}

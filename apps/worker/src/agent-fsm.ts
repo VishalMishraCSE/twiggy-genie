@@ -176,6 +176,33 @@ export interface ConversationConstraints {
   maxSpiceLevel: number | null;
   vegOnly: boolean | null;
   exclusions: string[];
+  pendingCancelOrderId?: string | null;
+  pendingCancelExpiresAt?: string | null;
+}
+
+const CANCEL_ORDER_REQUEST_RE = /\b(cancel|abort|stop)\b.{0,30}\border\b|\border\b.{0,20}\bcancel\b|\border\s+cancel\b/i;
+const ORDER_UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+
+export function parseCancelOrderRequest(message: string): { isCancelRequest: boolean; orderId: string | null } {
+  if (!CANCEL_ORDER_REQUEST_RE.test(message)) {
+    return { isCancelRequest: false, orderId: null };
+  }
+  const match = ORDER_UUID_RE.exec(message);
+  return { isCancelRequest: true, orderId: match?.[0] ?? null };
+}
+
+export function evaluateCancelAuthorization(
+  constraints: ConversationConstraints,
+  humanIntent: HumanTurnIntent,
+  now: Date = new Date(),
+): { allowCancelOrder: boolean; orderId: string | null } {
+  if (humanIntent !== "clear_yes") return { allowCancelOrder: false, orderId: null };
+  const id = constraints.pendingCancelOrderId ?? null;
+  if (!id) return { allowCancelOrder: false, orderId: null };
+  if (constraints.pendingCancelExpiresAt && new Date(constraints.pendingCancelExpiresAt).getTime() <= now.getTime()) {
+    return { allowCancelOrder: false, orderId: null };
+  }
+  return { allowCancelOrder: true, orderId: id };
 }
 
 export function extractConstraints(
@@ -190,6 +217,8 @@ export function extractConstraints(
     maxSpiceLevel: prev.maxSpiceLevel ?? null,
     vegOnly: prev.vegOnly ?? null,
     exclusions: [...(prev.exclusions ?? [])],
+    pendingCancelOrderId: prev.pendingCancelOrderId ?? null,
+    pendingCancelExpiresAt: prev.pendingCancelExpiresAt ?? null,
   };
   const budgetMatch = /(?:under|below|max|within|<=?|rs\.?|₹)\s*(\d{2,5})/i.exec(message)
     ?? /(\d{2,5})\s*(?:ke\s*andar|se\s*kam|rupees?|rs\.?)/i.exec(message);

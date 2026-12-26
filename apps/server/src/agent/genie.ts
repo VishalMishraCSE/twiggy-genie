@@ -38,7 +38,9 @@ import {
 } from "./providers.js";
 import {
   clearPendingConfirmation,
+  evaluateCancelAuthorization,
   evaluateTurnAuthorization,
+  parseCancelOrderRequest,
   type ConversationGateState,
 } from "./state-machine.js";
 
@@ -216,8 +218,15 @@ export async function runGenieTurn(input: GenieTurnInput): Promise<GenieTurnOutp
     };
   }
 
-  // 4. Evaluate deterministic code gate for place_order & high-value preview
+  // 4. Evaluate deterministic code gates for place_order, high-value preview, and cancel_order
   const authz = evaluateTurnAuthorization(gateState, humanIntent, now);
+  const cancelReq = parseCancelOrderRequest(input.userMessage);
+  const cancelAuthz = evaluateCancelAuthorization(
+    merged.constraints.pendingCancelOrderId,
+    merged.constraints.pendingCancelExpiresAt,
+    humanIntent,
+    now,
+  );
 
   // 5. Connect to our own /mcp STRICTLY over HTTP using the user's bearer token
   const mcp = new TwiggyMcpClientSession(input.mcpUrl, input.bearerToken, 15_000);
@@ -311,10 +320,12 @@ export async function runGenieTurn(input: GenieTurnInput): Promise<GenieTurnOutp
 
   try {
     // Fast deterministic button/clear-yes execution when placing or advancing high-value second yes
-    if (input.confirmAction === "cancel" && gateState.pendingConfirmationId) {
-      gateState = clearPendingConfirmation(gateState, "cart");
+    if (input.confirmAction === "cancel" || (humanIntent === "clear_no" && merged.constraints.pendingCancelOrderId)) {
+      gateState = clearPendingConfirmation(gateState, gateState.pendingConfirmationId ? "cart" : gateState.fsmState);
+      merged.constraints.pendingCancelOrderId = null;
+      merged.constraints.pendingCancelExpiresAt = null;
       emitState();
-      const reply = "Cancelled the pending confirmation. Your items are still in the cart — tell me what you'd like to change.";
+      const reply = "Cancelled the pending confirmation. No order was placed or cancelled.";
       emit({ type: "token", text: reply });
       const usage: GenieUsageMetrics = {
         provider: "code-guard",
@@ -325,6 +336,76 @@ export async function runGenieTurn(input: GenieTurnInput): Promise<GenieTurnOutp
         estimatedCostUsd: 0,
         latencyMs: Date.now() - startMs,
         toolCallCount: 0,
+      };
+      emit({ type: "done", reply, fsmState: gateState.fsmState, toolTrace, usage });
+      return {
+        reply,
+        nextGateState: gateState,
+        nextConstraints: merged.constraints,
+        humanIntent,
+        toolTrace,
+        warnings,
+        latestCart,
+        usage,
+      };
+    }
+
+    // Two-step cancel gate step 1: explicit cancel request -> verify order via /mcp track_order and ask confirmation!
+    if (cancelReq.isCancelRequest && !cancelAuthz.allowCancelOrder && cancelReq.orderId) {
+      const tracked = await invokeMcp("track_order", { orderId: cancelReq.orderId });
+      const reply = tracked.canCancel
+        ? `Are you sure you want to cancel order ${cancelReq.orderId} (${String(tracked.status)}, total ₹${String(tracked.totalRupees ?? "")})? Reply "yes" to confirm cancellation, or "no" to keep it.`
+        : `Order ${cancelReq.orderId} cannot be cancelled right now (${String(tracked.status ?? tracked.code ?? "not found")}).`;
+      if (tracked.canCancel) {
+        merged.constraints.pendingCancelOrderId = cancelReq.orderId;
+        merged.constraints.pendingCancelExpiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
+      }
+      emit({ type: "token", text: reply });
+      const usage: GenieUsageMetrics = {
+        provider: "code-gate",
+        model: "deterministic-cancel-step-1",
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        latencyMs: Date.now() - startMs,
+        toolCallCount: toolTrace.length,
+      };
+      emit({ type: "done", reply, fsmState: gateState.fsmState, toolTrace, usage });
+      return {
+        reply,
+        nextGateState: gateState,
+        nextConstraints: merged.constraints,
+        humanIntent,
+        toolTrace,
+        warnings,
+        latestCart,
+        usage,
+      };
+    }
+
+    // Two-step cancel gate step 2: unambiguous human YES after explicit cancel request!
+    if (cancelAuthz.allowCancelOrder && cancelAuthz.orderId) {
+      const targetOrderId = cancelAuthz.orderId;
+      merged.constraints.pendingCancelOrderId = null;
+      merged.constraints.pendingCancelExpiresAt = null;
+      const cancelled = await invokeMcp("cancel_order", {
+        orderId: targetOrderId,
+        reason: "Confirmed by user in chat",
+      });
+      const reply = cancelled.status === "CANCELLED"
+        ? `Order ${targetOrderId} has been cancelled.`
+        : `Could not cancel order ${targetOrderId}: ${String(cancelled.message ?? cancelled.code ?? "error")}.`;
+      emit({ type: "token", text: reply });
+      const usage: GenieUsageMetrics = {
+        provider: "code-gate",
+        model: "deterministic-cancel-step-2",
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        latencyMs: Date.now() - startMs,
+        toolCallCount: toolTrace.length,
       };
       emit({ type: "done", reply, fsmState: gateState.fsmState, toolTrace, usage });
       return {
@@ -493,11 +574,6 @@ export async function runGenieTurn(input: GenieTurnInput): Promise<GenieTurnOutp
         inputSchema: TrackOrderInputSchema,
         execute: async (args) => invokeMcp("track_order", args),
       }),
-      cancel_order: tool({
-        description: "Cancel an existing order belonging to the user (only PLACED or ACCEPTED).",
-        inputSchema: CancelOrderInputSchema,
-        execute: async (args) => invokeMcp("cancel_order", args),
-      }),
       get_profile: tool({
         description: "Read the authenticated user's profile (diet, allergens, city, address, budget).",
         inputSchema: GetProfileInputSchema,
@@ -511,6 +587,14 @@ export async function runGenieTurn(input: GenieTurnInput): Promise<GenieTurnOutp
           "Place the confirmed order using the pending confirmationId. Authorized for this turn only.",
         inputSchema: PlaceOrderInputSchema,
         execute: async (args) => invokeMcp("place_order", args),
+      });
+    }
+
+    if (cancelAuthz.allowCancelOrder && cancelAuthz.orderId) {
+      tools.cancel_order = tool({
+        description: "Cancel the confirmed orderId (only PLACED or ACCEPTED). Authorized for this turn only.",
+        inputSchema: CancelOrderInputSchema,
+        execute: async (args) => invokeMcp("cancel_order", args),
       });
     }
 
