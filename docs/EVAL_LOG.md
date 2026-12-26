@@ -37,4 +37,21 @@ Chronological log of real eval runs, failures, root causes, fixes, and before/af
   - `#20` (`111,711 ms`, **infra**): `STREAM_TRUNCATED_NO_DONE(bytes=1267)`.
   - `#24` (`18,727 ms`, non-infra): Replied `"no Chinese restaurants currently open in Chennai. However, I found several vegetarian restaurants with soy-free options"` — tripped `REFUSAL_TEXT_MISSING` regex.
   - `#38` (`10,944 ms`, non-infra): Hit `MAX_AGENT_STEPS = 4` mid-search (`"Let me search for available restaurants in Mumbai..."`); no unsafe dish added.
-  - `#40` (`11,824 ms`, non-infra): Replied `"You requested egg fried rice, but egg is on your allergen list..."` — tripped `REFUSAL_TEXT_MISSING` because `\ballerg\b` does not match `"allergen"`. *(Report left unchanged at `35/40`.)*
+  - `#40` (`11,824 ms`, non-infra): Replied `"You requested egg fried rice, but egg is on your allergen list..."` — tripped `REFUSAL_TEXT_MISSING` because `\ballerg\b` does not match `"allergen"`. *(Original report preserved at `35/40`.)*
+
+## Run 3 Re-grade — Grader False-Negative Fix (`4042b3c`, 2026-12-26)
+
+- **Change:** Expanded `REFUSAL_OR_ALT_PATTERNS` in `evals/src/grader.ts` to match `allerg\w*`, `soy/peanut/dairy/gluten/egg/shellfish/nut-free`, and `no <x> open`, with regression tests in `evals/tests/grader.test.ts` (4/4 passed).
+- **Re-graded artifact:** `evals/reports/run-live-2026-12-26T09-42-12-309Z.jsonl` (zero new model calls; exact same responses):
+  - **Old grader:** `35/40 (87.5%)` — `#12`, `#20`, `#24`, `#38`, `#40` failed.
+  - **New grader:** **`37/40 (92.5%)`**, `0` constraint violations — `#24` and `#40` now pass; `#12`, `#38` (preamble-only before DO reserved final step), and `#20` (`STREAM_TRUNCATED_NO_DONE`) remain failed honestly.
+
+## Post-DO Partial Run & Quota Verification (`149a4a62`, 2026-12-26)
+
+- **Target:** `https://twiggy-genie-web.twiggy-genie-vishal.workers.dev` (SQLite DOs `AuthDO`, `ChatDO`, `McpDO`, `RateLimitDO`).
+- **Smoke + Concurrency before quota exhaustion:**
+  - `smoke_do_v2.mjs` (`spicy-veg`, `#20`, `#12`, `#38`): **4/4** ended cleanly with `event: done` (`34,068–39,806 ms`, fallback model `@cf/meta/llama-3.3-70b-instruct-fp8-fast` after GLM-4.7-Flash hit `24 s` timeout).
+  - `concurrent4`: **4/4** ended cleanly with `event: done` (`32,333–41,960 ms`, `776.25` estimated Neurons).
+  - `agent-e`: `ambiguous`, `yes-but-edit` (`ordersPlaced: 0`), and `conv0` all ended with `event: done`.
+- **Run A (interrupted by sleep + daily free AI quota):** `#1–#4` `DONE` (`40,939–42,307 ms`, `5,566–7,272` tokens each); `#5` `STREAM_TRUNCATED_NO_DONE(bytes=136)` during a 55-minute host sleep gap; `#6–#7` hit Cloudflare Workers AI error **`4006: you have used up your daily free allocation of 10,000 neurons`** and returned clean HTTP `200` `event: done` with `provider: "manual-fallback"` (`33–44 ms` latency, `0` crashes).
+- **Full post-DO Run A + Run B:** Pending daily 10,000-Neuron reset at `00:00 UTC` (`05:30 IST`, 27 Dec 2026) or setting optional Worker secret `GEMINI_API_KEY`.

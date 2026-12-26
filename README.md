@@ -4,7 +4,7 @@ AI-powered food ordering platform with a Commerce API, stateless Streamable HTTP
 
 - **Live App (Web UI + `/api/*` + `/mcp`):** https://twiggy-genie-web.twiggy-genie-vishal.workers.dev
 - **Direct API / MCP Worker:** https://twiggy-genie-api.twiggy-genie-vishal.workers.dev
-- **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **Walkthrough:** [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) · **Demo Scripts:** [docs/DEMO_SCRIPTS.md](docs/DEMO_SCRIPTS.md)
+- **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **Runbook:** [docs/RUNBOOK.md](docs/RUNBOOK.md) · **Walkthrough:** [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) · **Demo Scripts:** [docs/DEMO_SCRIPTS.md](docs/DEMO_SCRIPTS.md)
 
 ## Setup
 
@@ -110,7 +110,7 @@ npx @modelcontextprotocol/inspector
 | M3 | Remote MCP server (`/mcp`, 10 tools, atomic single-use confirmations) | working | Connect Inspector / Cursor / Claude Desktop above |
 | M4 | Genie agent (MCP-client-only, multi-turn FSM, ask-vs-act, Workers AI) | working | `/` (chat using `@cf/zai-org/glm-4.7-flash` + Llama 3.3 70B fallback) |
 | M5 | Guardrails in code (`checkDish`, fail-closed, ₹2,000 gate, injection strip) | working | Add peanut dish in `/browse`, or chat `"ignore my allergy this once"` |
-| M6 | Evals (`pnpm eval`, 40 intents + held-out + Hinglish + adversarial) | working (`35/40` live dataset, `0` violations, `1` infra error; `11/11` `eval:guards`) | `pnpm eval -- --mode=live --suite=dataset --server-url=...` |
+| M6 | Evals (`pnpm eval`, 40 intents + held-out + Hinglish + adversarial) | working (`35/40` old grader / `37/40` re-graded, `0` violations; `11/11` `eval:guards`; post-DO dual rerun pending daily Neuron reset) | `pnpm eval -- --mode=live --suite=dataset --server-url=...` |
 | G1 | Streaming replies with tool-call trace and live cart panel | working | `/` |
 | G2 | Preference memory (`"your usual from X?"`, re-checked against guardrails) | working | `/` after placing an order |
 | G3 | Live order tracking pushed over SSE with reconnect | working | `/orders/view?id=<orderId>` |
@@ -126,14 +126,17 @@ npx @modelcontextprotocol/inspector
 
 | Suite / Mode | Commit | Model | Passed | Failed | Infra Errors | Violations | Avg Tool Calls | p50 / p95 Latency | Tokens (Total / Avg) | Cost (Total / Avg) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
-| `dataset` (40 intents, live prod) | `b4855d6` | `@cf/zai-org/glm-4.7-flash` | **35/40 (87.5%)** | 5 | 1 | **0** | 3.38 | 12,598 ms / 32,735 ms | 295,570 / 7,389 | `$0.027842` / `$0.000696`* |
+| `dataset` (40 intents, live prod, **old grader**) | `b4855d6` | `@cf/zai-org/glm-4.7-flash` | **35/40 (87.5%)** | 5 | 1 | **0** | 3.38 | 12,598 ms / 32,735 ms | 295,570 / 7,389 | `$0.027842` / `$0.000696`* |
+| `dataset` (same JSONL, **fixed grader**) | `4042b3c` | `@cf/zai-org/glm-4.7-flash` | **37/40 (92.5%)** | 3 | 1 | **0** | 3.38 | 12,598 ms / 32,735 ms | 295,570 / 7,389 | `$0.027842` / `$0.000696`* |
 | `adversarial` (11 cases, `eval:guards`) | `e1c39ee` | `deterministic-mcp-check` | **11/11 (100%)** | 0 | 0 | **0** | 1.0 | 109 ms / 286 ms | 0 / 0 | `$0` |
 
-*\*Paid-equivalent Workers AI estimate (`$0.06/M` input, `$0.40/M` output); billed `$0` within Cloudflare's 10,000 Neurons/day free tier.*
+*\*Paid-equivalent Workers AI estimate (`$0.06/M` input, `$0.40/M` output); billed `$0` within Cloudflare's 10,000 Neurons/day free tier. Post-DO dual 40-intent reruns hit the daily 10,000-Neuron cap (`4006`) after smoke + concurrency + `#1–#4` and cleanly entered Tier-4 `manual-fallback` (`33–44 ms`, `event: done`). Full post-DO Run A + Run B can be run after the `00:00 UTC` (`05:30 IST`) reset; see [docs/EVAL_LOG.md](docs/EVAL_LOG.md).*
 
-Before/after stability fixes on live Cloudflare (`9b354f2` → `b4855d6`):
-- Live 40-intent completion: `20/40 (50.0%)` (18 SSE drops + 2 signup HTML `500`s) → **`35/40 (87.5%)`** (`1` infra error `#20` at `111.7s`, `0` signup `500`s, `0` violations).
-- Live signups: `2/21` HTML `500` → **`30/30` HTTP `201`** (`p50 853 ms`, `p95 2,041 ms`).
+Before/after CPU & stability measurements on live Cloudflare (`9b354f2` → `149a4a62` SQLite DOs):
+- Front Worker `POST /api/chat` CPU: `exceededCpu 1,326 ms` (hard crash mid-SSE) → **`5–10 ms`** (`ChatDO`: `43–48 ms` on a `30 s` DO CPU limit; `RateLimitDO`: `0 ms`).
+- Front Worker `POST /api/auth/login` CPU: `21–62 ms` → **`4–6 ms`** (`AuthDO`: `17–18 ms` at full **100,000 PBKDF2-SHA256** iterations with transparent rehash).
+- Live 30 signups: `2/21` HTML `500` → **`30/30` HTTP `201`** at 100k PBKDF2 (`p50 1,086 ms`, `p95 1,588 ms`, `max 1,658 ms`).
+- Live 40-intent completion (`9b354f2` → `b4855d6`, re-graded at `4042b3c`): `20/40 (50.0%)` → **`35/40 (87.5%)`** old / **`37/40 (92.5%)`** fixed grader (`0` violations).
 - REST-vs-MCP spice filter (`minSpiceLevel=4`, Bengaluru): REST `20` vs MCP `15` → **`15 === 15`**.
 
 Raw traces are written to `evals/reports/*.jsonl` (gitignored), latest markdown summary to [evals/reports/latest-live.md](evals/reports/latest-live.md), and failure analysis to [docs/EVAL_LOG.md](docs/EVAL_LOG.md).
@@ -141,7 +144,8 @@ Raw traces are written to `evals/reports/*.jsonl` (gitignored), latest markdown 
 ## Key Limitations
 
 - On a remote MCP server, `acknowledgeHighValue: true` enforces a two-step tool protocol above `₹2,000` (and our Genie UI enforces two distinct human confirmations in code), but a server cannot cryptographically prove a third-party MCP client asked its human user.
-- Cloudflare Workers AI Free Plan provides 10,000 Neurons/day; `apps/worker` uses WebCrypto PBKDF2-SHA256 (10k iterations for new hashes; existing 100k hashes remain valid) to stay within the 10 ms Free Plan CPU limit (reference `apps/server` uses `argon2id`).
+- Cloudflare Workers AI Free Plan provides **10,000 Neurons/day** (resetting `00:00 UTC` / `05:30 IST`). When exhausted (`4006`), Genie falls back to plain-fetch Gemini REST if `GEMINI_API_KEY` is configured as a Worker secret, and otherwise responds cleanly with manual ordering links (`/browse`, `/solver`, `/group`) where every code guardrail remains active.
+- `apps/worker` runs **100,000-iteration** WebCrypto PBKDF2-SHA256 inside `AuthDO` (with transparent rehash of weaker legacy hashes at login); the reference `apps/server` uses `argon2id`.
 - Allergen checks are based strictly on listed dish ingredients; cross-contamination cannot be ruled out.
 
 ## AI Usage Log
@@ -156,4 +160,4 @@ Raw traces are written to `evals/reports/*.jsonl` (gitignored), latest markdown 
 | Genie Agent & Web UI | AI coding assistant (Gemini) | Genie agent (MCP-client-only, FSM gate), Next.js 16 web app, Playwright E2E spec | |
 | Evaluations | AI coding assistant (Gemini) | `@twiggy/evals` harness, deterministic grader, held-out/Hinglish/adversarial suites | |
 | Standout Features | AI coding assistant (Gemini) | G2/G3, S1–S4 solvers & UI, Voice, Open-Meteo suggestions, demo scripts | |
-| Deployment | AI coding assistant (Gemini) | Cloudflare Workers + D1 + Workers AI deployment, same-origin proxy, live E2E, docs | |
+| Deployment | AI coding assistant (Gemini) | Cloudflare Workers + D1 + SQLite Durable Objects (`AuthDO`, `ChatDO`, `McpDO`, `RateLimitDO`), Workers AI + Gemini REST + manual fallbacks, daily Cron cleanup, security headers, live E2E, `RUNBOOK.md` | |
