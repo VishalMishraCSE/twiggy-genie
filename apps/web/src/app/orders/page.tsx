@@ -28,7 +28,7 @@ export default function OrdersPage() {
     <div className="space-y-4">
       <h1 className="font-display text-2xl font-bold text-[var(--text)]">Your Orders</h1>
       {orders.length === 0 ? (
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-10 text-center text-sm text-[var(--text-muted)]">
+        <div className="hero-wave-bg rounded-2xl border border-[var(--border-strong)] p-10 text-center text-sm text-[var(--text-muted)]">
           No orders yet. Start one with <Link href="/" className="font-semibold text-[var(--plum-text)] underline">Genie</Link>.
         </div>
       ) : (
@@ -37,7 +37,7 @@ export default function OrdersPage() {
             <Link
               key={o.id}
               href={`/orders/view?id=${o.id}`}
-              className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 transition hover:border-[var(--plum-text)]"
+              className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)] p-4 shadow-[var(--shadow-card)] transition hover:border-[var(--plum-text)]"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -45,19 +45,19 @@ export default function OrdersPage() {
                   <p className="font-mono text-[11px] text-[var(--text-muted)]">#{o.id.slice(0, 8)}</p>
                 </div>
                 <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                     o.status === "DELIVERED"
-                      ? "bg-[var(--leaf-soft)] text-[var(--leaf-text)]"
+                      ? "border-[var(--leaf)]/45 bg-[var(--leaf-soft)] text-[var(--leaf-text)]"
                       : o.status === "CANCELLED"
-                        ? "bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
-                        : "bg-[var(--plum-soft)] text-[var(--plum-text)]"
+                        ? "border-[var(--chilli)]/45 bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
+                        : "border-[var(--plum-text)]/40 bg-[var(--plum-soft)] text-[var(--plum-text)]"
                   }`}
                 >
                   {o.status.replace(/_/g, " ")}
                 </span>
               </div>
               <div className="mt-3 flex items-center justify-between text-xs tabular-nums text-[var(--text-muted)]">
-                <span>ETA ~{o.etaMinutes} min</span>
+                <span>{o.status === "CANCELLED" ? "Cancelled" : `ETA ~${o.etaMinutes} min`}</span>
                 <span className="font-bold text-[var(--text)]">{formatRupees(o.totalPaise)}</span>
               </div>
             </Link>

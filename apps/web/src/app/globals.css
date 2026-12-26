@@ -5,116 +5,98 @@
   --font-display: var(--font-bricolage), "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
 }
 
-/* Light theme (default) — verified WCAG AA >= 4.5:1 */
+/* Deep Obsidian-Plum Dark Theme (DEFAULT — matches reference images pixel-for-pixel) */
 :root,
-[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f7f5f2;
-  --surface: #ffffff;
-  --surface-elevated: #f1edf4;
-  --surface-ticket: #fffdfa;
-  --border: #e5dfea;
-  --border-strong: #cfc4d8;
-  --text: #1f1a24;
-  --text-muted: #5a5063;
-  /* Plum primary: #5B2A5E + white text = 10.6:1 */
-  --plum: #5b2a5e;
-  --plum-hover: #49204c;
-  --plum-text: #5b2a5e;
-  --plum-soft: #f3ebf4;
-  /* Accent aliases for existing pages */
-  --accent: #5b2a5e;
-  --accent-hover: #49204c;
-  /* Leaf (veg / success): #1F7A4D on white = 5.3:1 */
-  --leaf: #1f7a4d;
-  --leaf-text: #19643f;
-  --leaf-soft: #e8f5ee;
-  --safe: #1f7a4d;
-  /* Chilli (danger / non-veg): #C8321E on white = 5.7:1 */
-  --chilli: #c8321e;
-  --chilli-text: #b22a18;
-  --chilli-soft: #fdeceb;
-  --danger: #c8321e;
-  /* Turmeric (warning / egg): dark ink #1F1A24 on #F2B21B = 9.4:1 */
-  --turmeric: #f2b21b;
-  --turmeric-text: #5a3c00;
-  --turmeric-soft: #fef4d7;
-  --warn: #b07a00;
-  --shadow-ticket: 0 10px 30px -12px rgba(31, 26, 36, 0.14);
-}
-
-/* Dark theme — verified WCAG AA >= 4.5:1 */
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #141018;
-  --surface: #1c1622;
-  --surface-elevated: #261e2e;
-  --surface-ticket: #1e1824;
-  --border: #382d42;
-  --border-strong: #4d3e5a;
-  --text: #f6f2f8;
-  --text-muted: #bcb2c6;
-  /* Button fill plum + white = 7.2:1; link/text plum on dark = 7.4:1 */
-  --plum: #7a3a7e;
-  --plum-hover: #8f4994;
-  --plum-text: #d9a1de;
-  --plum-soft: #2e1d31;
-  --accent: #7a3a7e;
-  --accent-hover: #8f4994;
-  /* Leaf on dark = 10.4:1 */
+  --bg: #08050d;
+  --bg-glow-1: rgba(126, 58, 143, 0.24);
+  --bg-glow-2: rgba(91, 42, 94, 0.20);
+  --surface: #120c1a;
+  --surface-elevated: #1b1327;
+  --surface-card: #161020;
+  --surface-ticket: #130d1c;
+  --surface-input: #0e0916;
+  --border: #2a1e38;
+  --border-strong: #432e59;
+  --text: #f7f3fa;
+  --text-muted: #a99cb8;
+  /* Signature plum gradient & accents */
+  --plum: #7e3a8f;
+  --plum-deep: #5b2a5e;
+  --plum-hover: #9045a3;
+  --plum-text: #c992e8;
+  --plum-soft: rgba(126, 58, 143, 0.22);
+  --accent: #7e3a8f;
+  --accent-hover: #9045a3;
+  /* Leaf (veg / live / passed) */
   --leaf: #1f7a4d;
-  --leaf-text: #6ee0a2;
-  --leaf-soft: #132e21;
-  --safe: #6ee0a2;
-  /* Chilli on dark = 7.6:1 */
+  --leaf-dot: #34d399;
+  --leaf-text: #5ee6a8;
+  --leaf-soft: rgba(31, 122, 77, 0.22);
+  --safe: #5ee6a8;
+  /* Chilli (danger / spice / non-veg) */
   --chilli: #c8321e;
-  --chilli-text: #ff9486;
-  --chilli-soft: #361916;
-  --danger: #ff9486;
-  /* Turmeric on dark = 9.4:1 */
+  --chilli-text: #ff8f80;
+  --chilli-soft: rgba(200, 50, 30, 0.18);
+  --danger: #ff8f80;
+  /* Turmeric (warning / egg / countdown) */
   --turmeric: #f2b21b;
-  --turmeric-text: #f7c954;
-  --turmeric-soft: #33270d;
-  --warn: #f2b21b;
-  --shadow-ticket: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+  --turmeric-text: #fbcb58;
+  --turmeric-soft: rgba(242, 178, 27, 0.16);
+  --warn: #fbcb58;
+  --shadow-ticket: 0 20px 50px -20px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(168, 85, 247, 0.12);
+  --shadow-card: 0 10px 30px -14px rgba(0, 0, 0, 0.65);
+  --shadow-glow: 0 0 36px -8px rgba(168, 85, 247, 0.45);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #141018;
-    --surface: #1c1622;
-    --surface-elevated: #261e2e;
-    --surface-ticket: #1e1824;
-    --border: #382d42;
-    --border-strong: #4d3e5a;
-    --text: #f6f2f8;
-    --text-muted: #bcb2c6;
-    --plum: #7a3a7e;
-    --plum-hover: #8f4994;
-    --plum-text: #d9a1de;
-    --plum-soft: #2e1d31;
-    --accent: #7a3a7e;
-    --accent-hover: #8f4994;
-    --leaf: #1f7a4d;
-    --leaf-text: #6ee0a2;
-    --leaf-soft: #132e21;
-    --safe: #6ee0a2;
-    --chilli: #c8321e;
-    --chilli-text: #ff9486;
-    --chilli-soft: #361916;
-    --danger: #ff9486;
-    --turmeric: #f2b21b;
-    --turmeric-text: #f7c954;
-    --turmeric-soft: #33270d;
-    --warn: #f2b21b;
-    --shadow-ticket: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
-  }
+/* Light Theme (WCAG AA >= 4.5:1) */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f3f9;
+  --bg-glow-1: rgba(126, 58, 143, 0.08);
+  --bg-glow-2: rgba(91, 42, 94, 0.06);
+  --surface: #ffffff;
+  --surface-elevated: #f2ecf6;
+  --surface-card: #faf7fc;
+  --surface-ticket: #fffdfe;
+  --surface-input: #f7f3fa;
+  --border: #e3d9ec;
+  --border-strong: #c9b9d9;
+  --text: #1f1a24;
+  --text-muted: #5b5066;
+  --plum: #5b2a5e;
+  --plum-deep: #441e47;
+  --plum-hover: #49204c;
+  --plum-text: #5b2a5e;
+  --plum-soft: #f2e8f6;
+  --accent: #5b2a5e;
+  --accent-hover: #49204c;
+  --leaf: #1f7a4d;
+  --leaf-dot: #1f7a4d;
+  --leaf-text: #18613d;
+  --leaf-soft: #e6f5ed;
+  --safe: #18613d;
+  --chilli: #c8321e;
+  --chilli-text: #b22a18;
+  --chilli-soft: #fdebe9;
+  --danger: #b22a18;
+  --turmeric: #f2b21b;
+  --turmeric-text: #664400;
+  --turmeric-soft: #fef4d6;
+  --warn: #b07a00;
+  --shadow-ticket: 0 12px 32px -12px rgba(31, 26, 36, 0.14);
+  --shadow-card: 0 6px 20px -10px rgba(31, 26, 36, 0.09);
+  --shadow-glow: 0 0 24px -10px rgba(91, 42, 94, 0.25);
 }
 
 html,
 body {
   background-color: var(--bg);
+  background-image:
+    radial-gradient(60% 45% at 22% 0%, var(--bg-glow-1) 0%, transparent 65%),
+    radial-gradient(50% 45% at 88% 92%, var(--bg-glow-2) 0%, transparent 65%);
+  background-attachment: fixed;
   color: var(--text);
   font-family: var(--font-sans);
   min-height: 100vh;
@@ -124,6 +106,40 @@ body {
   font-family: var(--font-display);
 }
 
+.btn-plum {
+  background: linear-gradient(135deg, #8b429e 0%, #642b74 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 16px -6px rgba(139, 66, 158, 0.65);
+}
+.btn-plum:hover:not(:disabled) {
+  background: linear-gradient(135deg, #9d4db3 0%, #743287 100%);
+}
+[data-theme="light"] .btn-plum {
+  background: linear-gradient(135deg, #6d3173 0%, #522356 100%);
+  box-shadow: 0 4px 12px -4px rgba(91, 42, 94, 0.4);
+}
+
+.hero-wave-bg {
+  background:
+    radial-gradient(80% 130% at 72% 18%, rgba(168, 85, 247, 0.34) 0%, rgba(91, 42, 94, 0.18) 42%, transparent 72%),
+    radial-gradient(55% 100% at 10% 0%, rgba(126, 58, 143, 0.25) 0%, transparent 68%),
+    linear-gradient(135deg, rgba(44, 23, 62, 0.72) 0%, rgba(19, 13, 28, 0.92) 70%);
+}
+[data-theme="light"] .hero-wave-bg {
+  background:
+    radial-gradient(80% 130% at 72% 18%, rgba(147, 74, 166, 0.18) 0%, rgba(91, 42, 94, 0.08) 45%, transparent 72%),
+    linear-gradient(135deg, #f6eef9 0%, #ffffff 75%);
+}
+
+.ticket-glow {
+  background:
+    radial-gradient(90% 45% at 50% 0%, rgba(147, 74, 166, 0.22) 0%, transparent 70%),
+    radial-gradient(80% 40% at 50% 100%, rgba(91, 42, 94, 0.22) 0%, transparent 75%),
+    var(--surface-ticket);
+}
+[data-theme="light"] .ticket-glow {
+  background: var(--surface-ticket);
+}
+
 .ticket-edge {
   background-image: linear-gradient(to right, var(--border-strong) 55%, transparent 45%);
   background-position: bottom;
@@ -131,8 +147,10 @@ body {
   background-repeat: repeat-x;
 }
 
-* {
-  border-color: var(--border);
+@layer base {
+  * {
+    border-color: var(--border);
+  }
 }
 
 :focus-visible {

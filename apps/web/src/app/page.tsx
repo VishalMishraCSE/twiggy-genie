@@ -5,6 +5,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { CartPanel } from "@/components/CartPanel";
 import { ChatCards } from "@/components/ChatCards";
+import {
+  IconBan,
+  IconCheckCircle,
+  IconCompass,
+  IconLeaf,
+  IconPin,
+  IconPlus,
+  IconSend,
+  IconShieldCheck,
+  IconSparkles,
+  IconUser,
+  IconUsers,
+  IconUtensils,
+  IconZap,
+} from "@/components/Icons";
 import { SafeMarkdown } from "@/components/SafeMarkdown";
 import { ToolTrace } from "@/components/ToolTrace";
 import { VoiceControls } from "@/components/VoiceControls";
@@ -73,7 +88,6 @@ export default function GenieChatPage() {
     }
   }, [user]);
 
-  // Restore cart, latest server conversation (with server confirmation revalidation!), suggestions, and usuals
   useEffect(() => {
     if (!user || restoredRef.current) return;
     restoredRef.current = true;
@@ -242,7 +256,6 @@ export default function GenieChatPage() {
             receivedTerminal = true;
             const finalReply = String(data.reply ?? "");
             const finalTrace = (data.toolTrace as ToolTraceEntry[]) ?? collectedTrace;
-            // Clear liveTrace immediately so duplicate pills never appear alongside finalized message trace
             setLiveTrace([]);
             setFsmState(String(data.fsmState ?? "browsing"));
             setMessages((prev) =>
@@ -319,7 +332,6 @@ export default function GenieChatPage() {
     }
   };
 
-  // Card Add uses the exact same guarded POST /api/cart/items endpoint
   const handleCardAdd = async (dishId: string, dishName: string, replaceCart = false) => {
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -395,28 +407,29 @@ export default function GenieChatPage() {
 
   if (!user) {
     return (
-      <section className="mx-auto max-w-2xl py-16 text-center">
-        <span className="inline-flex items-center rounded-full border border-[var(--plum)]/30 bg-[var(--plum-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--plum-text)]">
+      <section className="hero-wave-bg relative mx-auto my-8 max-w-3xl overflow-hidden rounded-3xl border border-[var(--border-strong)] px-6 py-16 text-center shadow-[var(--shadow-card)] sm:px-12">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--plum-text)]/40 bg-[var(--plum-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--plum-text)]">
+          <IconShieldCheck className="h-3.5 w-3.5" />
           Guardrails in Code · Live Order Ticket
         </span>
         <h1 className="mt-5 font-display text-4xl font-bold tracking-tight text-[var(--text)] sm:text-5xl">
           Safe Indian food ordering,{" "}
           <span className="text-[var(--plum-text)]">by conversation</span>.
         </h1>
-        <p className="mt-4 text-base leading-relaxed text-[var(--text-muted)]">
+        <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-[var(--text-muted)]">
           Every dish is verified against your diet, allergens, budget, and opening hours in code
           — never just a prompt. Sign in or try a seeded demo account to start.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
             href="/login"
-            className="rounded-xl bg-[var(--plum)] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[var(--plum-hover)]"
+            className="btn-plum rounded-xl px-6 py-3 text-sm font-semibold text-white transition"
           >
             Log in / Try Demo Account
           </Link>
           <Link
             href="/signup"
-            className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-6 py-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--plum-text)]"
+            className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface)]/80 px-6 py-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--plum-text)]"
           >
             Create Account
           </Link>
@@ -436,27 +449,69 @@ export default function GenieChatPage() {
 
   return (
     <div className="pb-20 lg:pb-0">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-        {/* Centred Chat Column */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_390px]">
+        {/* Main Genie Chat Column */}
         <section
           aria-label="Genie chat"
-          className="mx-auto flex min-h-[72vh] w-full max-w-3xl flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)]"
+          className="flex min-h-[calc(100vh-7rem)] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/95 shadow-[var(--shadow-card)]"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
-            <div className="min-w-0">
-              <h1 className="font-display text-base font-bold text-[var(--text)]">
-                Genie Ordering Assistant
-              </h1>
-              <p className="text-xs text-[var(--text-muted)]">
-                {user.city} ·{" "}
-                <span className="font-semibold text-[var(--leaf-text)]">{formatDiet(user.diet)}</span>
-                {user.allergens.length > 0
-                  ? ` · No ${user.allergens.map(formatAllergen).join(", ")}`
-                  : ""}
-                {" · "}
-                <span>{formatFsmLabel(fsmState)}</span>
-              </p>
+          {/* Glowing Silk Wave Hero Header */}
+          <div className="hero-wave-bg relative flex flex-wrap items-center justify-between gap-3 overflow-hidden border-b border-[var(--border)] px-5 py-4 sm:px-6 sm:py-5">
+            {/* Decorative translucent violet wave SVG (aria-hidden) */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 600 140"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-y-0 right-0 h-full w-3/4 opacity-45"
+            >
+              <defs>
+                <linearGradient id="genieWave" x1="0" y1="0" x2="1" y2="0.4">
+                  <stop offset="0%" stopColor="#a855f7" stopOpacity="0" />
+                  <stop offset="45%" stopColor="#c084fc" stopOpacity="0.42" />
+                  <stop offset="100%" stopColor="#7e3a8f" stopOpacity="0.08" />
+                </linearGradient>
+              </defs>
+              <path d="M0,120 C140,35 280,130 430,45 C500,8 555,22 600,10 L600,140 L0,140 Z" fill="url(#genieWave)" />
+              <path d="M40,90 C190,10 310,120 490,30 C540,8 575,18 600,12" fill="none" stroke="#d8b4fe" strokeWidth="1.5" strokeOpacity="0.45" />
+              <path d="M110,130 C250,40 370,110 530,22" fill="none" stroke="#a855f7" strokeWidth="1.2" strokeOpacity="0.35" />
+            </svg>
+
+            <div className="relative z-10 flex min-w-0 items-center gap-3.5">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#c084fc]/40 bg-gradient-to-br from-[#8b429e] to-[#4a1e59] text-white shadow-[0_0_30px_-4px_rgba(168,85,247,0.75)]">
+                <IconSparkles className="h-6 w-6" />
+              </span>
+              <div className="min-w-0">
+                <h1 className="font-display text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
+                  Genie Ordering Assistant
+                </h1>
+                <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-muted)]">
+                  <span className="inline-flex items-center gap-1">
+                    <IconPin className="h-3.5 w-3.5 text-[var(--plum-text)]" />
+                    {user.city}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-[var(--leaf-text)]">
+                    <IconLeaf className="h-3.5 w-3.5" />
+                    {formatDiet(user.diet)}
+                  </span>
+                  {user.allergens.length > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <IconBan className="h-3.5 w-3.5 text-[var(--chilli-text)]" />
+                        No {user.allergens.map(formatAllergen).join(", ")}
+                      </span>
+                    </>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1">
+                    <IconCheckCircle className="h-3.5 w-3.5 text-[var(--plum-text)]" />
+                    {formatFsmLabel(fsmState)}
+                  </span>
+                </p>
+              </div>
             </div>
+
             <button
               type="button"
               onClick={() => {
@@ -471,16 +526,21 @@ export default function GenieChatPage() {
                 setHasPendingConfirmation(false);
                 setAwaitingHighValue(false);
               }}
-              className="shrink-0 rounded-lg border border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-[var(--text)] transition hover:border-[var(--plum-text)]"
+              className="relative z-10 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/75 px-4 py-2 text-xs font-semibold text-[var(--text)] backdrop-blur-md transition hover:border-[var(--plum-text)]"
             >
-              New chat
+              <IconPlus className="h-3.5 w-3.5" />
+              <span>New chat</span>
             </button>
           </div>
 
-          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5">
+          {/* Message Feed */}
+          <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6">
             {messages.length === 0 && (
-              <div className="py-8 text-center">
-                <p className="font-display text-xl font-semibold text-[var(--text)]">
+              <div className="py-10 text-center">
+                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--plum-text)]/35 bg-[var(--plum-soft)] text-[var(--plum-text)] shadow-[var(--shadow-glow)]">
+                  <IconSparkles className="h-7 w-7" />
+                </span>
+                <p className="mt-4 font-display text-2xl font-bold text-[var(--text)]">
                   What are you craving in {user.city}?
                 </p>
                 <p className="mt-1.5 text-xs text-[var(--text-muted)]">
@@ -492,14 +552,14 @@ export default function GenieChatPage() {
                     ? ` · default budget ${formatRupees(Math.round(user.defaultBudgetRupees * 100))}`
                     : ""}
                 </p>
-                <div className="mx-auto mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+                <div className="mx-auto mt-6 flex max-w-xl flex-wrap justify-center gap-2">
                   {usuals.map((u) => (
                     <button
                       key={u.restaurantId}
                       type="button"
                       disabled={!u.allSafeNow}
                       onClick={() => void sendMessage(`Show my usual from ${u.restaurantName} and preview it`)}
-                      className="rounded-full border border-[var(--leaf)]/40 bg-[var(--leaf-soft)] px-3.5 py-1.5 text-xs font-medium text-[var(--leaf-text)] disabled:opacity-50"
+                      className="rounded-full border border-[var(--leaf)]/45 bg-[var(--leaf-soft)] px-4 py-2 text-xs font-semibold text-[var(--leaf-text)] transition hover:brightness-110 disabled:opacity-50"
                     >
                       {u.allSafeNow ? `Your usual from ${u.restaurantName}?` : `${u.restaurantName} unavailable`}
                     </button>
@@ -509,7 +569,7 @@ export default function GenieChatPage() {
                       key={chip.prompt}
                       type="button"
                       onClick={() => void sendMessage(chip.prompt)}
-                      className="rounded-full border border-[var(--border-strong)] bg-[var(--bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text)] transition hover:border-[var(--plum-text)] hover:bg-[var(--plum-soft)]"
+                      className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)]/80 px-4 py-2 text-xs font-medium text-[var(--text)] transition hover:border-[var(--plum-text)] hover:bg-[var(--plum-soft)]"
                     >
                       {chip.label}
                     </button>
@@ -527,39 +587,56 @@ export default function GenieChatPage() {
                   className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
                 >
                   {m.role === "user" ? (
-                    <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-[var(--plum)] px-4 py-2.5 text-sm leading-relaxed text-white">
-                      {m.content}
+                    <div className="flex max-w-[90%] items-center gap-2.5 sm:max-w-[78%]">
+                      <div className="btn-plum rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed text-white">
+                        {m.content}
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-muted)]"
+                      >
+                        <IconUser className="h-4 w-4" />
+                      </span>
                     </div>
                   ) : (
-                    <div className="w-full max-w-[94%]">
-                      <div className="rounded-2xl rounded-bl-sm border border-[var(--border)] bg-[var(--surface-elevated)] px-4 py-3 text-[var(--text)]">
-                        {m.content ? (
-                          <SafeMarkdown content={m.content} isStreaming={isActiveAssistant} />
-                        ) : isActiveAssistant ? (
-                          <p className="text-sm text-[var(--text-muted)]">Checking safe options…</p>
-                        ) : null}
+                    <div className="w-full">
+                      <div className="flex items-start gap-3">
+                        <span
+                          aria-hidden="true"
+                          className="btn-plum mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold text-white"
+                        >
+                          T
+                        </span>
+                        <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-[var(--border-strong)] bg-[var(--surface-elevated)]/85 px-4 py-3 text-[var(--text)] shadow-[var(--shadow-card)]">
+                          {m.content ? (
+                            <SafeMarkdown content={m.content} isStreaming={isActiveAssistant} />
+                          ) : isActiveAssistant ? (
+                            <p className="text-sm text-[var(--text-muted)]">Checking safe options…</p>
+                          ) : null}
+                        </div>
                       </div>
 
-                      {cards.length > 0 && (
-                        <ChatCards
-                          cards={cards}
-                          busy={streaming}
-                          onAddDish={(dishId, name) => handleCardAdd(dishId, name)}
-                          onWhyDish={handleWhyDish}
-                          onExploreRestaurant={(name) => void sendMessage(`Show the safe menu from ${name}`)}
-                        />
-                      )}
+                      <div className="mt-0.5 sm:pl-12">
+                        {cards.length > 0 && (
+                          <ChatCards
+                            cards={cards}
+                            busy={streaming}
+                            onAddDish={(dishId, name) => handleCardAdd(dishId, name)}
+                            onWhyDish={handleWhyDish}
+                            onExploreRestaurant={(name) => void sendMessage(`Show the safe menu from ${name}`)}
+                          />
+                        )}
 
-                      {m.toolTrace.length > 0 && <ToolTrace trace={m.toolTrace} />}
+                        {m.toolTrace.length > 0 && <ToolTrace trace={m.toolTrace} />}
+                      </div>
                     </div>
                   )}
                 </div>
               );
             })}
 
-            {/* Only render liveTrace while streaming and BEFORE finalized trace attaches */}
             {streaming && liveTrace.length > 0 && !activeAssistantHasTrace && (
-              <div className="max-w-[94%]">
+              <div className="sm:pl-12">
                 <ToolTrace trace={liveTrace} />
               </div>
             )}
@@ -567,10 +644,10 @@ export default function GenieChatPage() {
             {awaitingConfirmation && !streaming && (
               <div
                 role="status"
-                className={`flex flex-wrap items-center gap-3 rounded-xl border p-3 text-xs ${
+                className={`flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 text-xs sm:ml-12 ${
                   awaitingHighValue || fsmState === "awaiting_second_yes"
                     ? "border-[var(--turmeric)]/60 bg-[var(--turmeric-soft)] text-[var(--turmeric-text)]"
-                    : "border-[var(--leaf)]/40 bg-[var(--leaf-soft)] text-[var(--text)]"
+                    : "border-[var(--leaf)]/45 bg-[var(--leaf-soft)] text-[var(--text)]"
                 }`}
               >
                 <span className="flex-1 font-medium">
@@ -585,7 +662,7 @@ export default function GenieChatPage() {
                 <button
                   type="button"
                   onClick={() => void sendMessage("Yes, confirm order.", "confirm")}
-                  className="rounded-lg bg-[var(--leaf)] px-3.5 py-1.5 font-semibold text-white hover:brightness-95"
+                  className="rounded-xl bg-[var(--leaf)] px-4 py-1.5 font-semibold text-white hover:brightness-105"
                 >
                   {fsmState === "awaiting_second_yes"
                     ? "Place Order (2/2)"
@@ -596,7 +673,7 @@ export default function GenieChatPage() {
                 <button
                   type="button"
                   onClick={() => void sendMessage("Cancel confirmation.", "cancel")}
-                  className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 font-medium text-[var(--text)]"
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 font-medium text-[var(--text)]"
                 >
                   Edit / Cancel
                 </button>
@@ -606,7 +683,7 @@ export default function GenieChatPage() {
             {noticeMsg && (
               <div
                 role="status"
-                className="rounded-xl border border-[var(--plum)]/30 bg-[var(--plum-soft)] px-3 py-2 text-xs font-medium text-[var(--plum-text)]"
+                className="rounded-xl border border-[var(--plum-text)]/40 bg-[var(--plum-soft)] px-3.5 py-2 text-xs font-medium text-[var(--plum-text)] sm:ml-12"
               >
                 {noticeMsg}
               </div>
@@ -615,7 +692,7 @@ export default function GenieChatPage() {
             {errorMsg && (
               <div
                 role="alert"
-                className="rounded-xl border border-[var(--chilli)]/40 bg-[var(--chilli-soft)] px-3 py-2 text-xs font-medium text-[var(--chilli-text)]"
+                className="rounded-xl border border-[var(--chilli)]/45 bg-[var(--chilli-soft)] px-3.5 py-2 text-xs font-medium text-[var(--chilli-text)] sm:ml-12"
               >
                 {errorMsg}
               </div>
@@ -623,7 +700,8 @@ export default function GenieChatPage() {
             <div ref={bottomRef} />
           </div>
 
-          <div className="space-y-2 border-t border-[var(--border)] p-3">
+          {/* Sleek Dark Glass Input Bar */}
+          <div className="space-y-2 border-t border-[var(--border)] bg-[var(--surface)]/90 p-3 sm:px-5 sm:py-4">
             <VoiceControls
               onTranscriptReady={(t) => void sendMessage(t)}
               lastAssistantReply={messages.filter((m) => m.role === "assistant").at(-1)?.content}
@@ -633,7 +711,7 @@ export default function GenieChatPage() {
                 e.preventDefault();
                 void sendMessage(input);
               }}
-              className="flex gap-2"
+              className="flex items-center gap-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-input)] p-1.5 focus-within:border-[var(--plum-text)]"
             >
               <label htmlFor="genie-input" className="sr-only">
                 Message Genie
@@ -644,45 +722,95 @@ export default function GenieChatPage() {
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Genie for veg, spicy, under ₹300..."
+                placeholder="Ask Genie (spicy, veg, under ₹300)"
                 disabled={streaming}
-                className="min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--plum-text)] focus:outline-none disabled:opacity-60"
+                className="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-60"
               />
               <button
                 type="submit"
+                aria-label="Send message"
                 disabled={streaming || !input.trim()}
-                className="shrink-0 rounded-xl bg-[var(--plum)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--plum-hover)] disabled:opacity-50"
+                className="btn-plum inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white transition disabled:opacity-45"
               >
-                {streaming ? "…" : "Send"}
+                <IconSend className="h-4 w-4" />
+                <span className="hidden sm:inline">{streaming ? "…" : "Send"}</span>
               </button>
             </form>
           </div>
         </section>
 
-        {/* Desktop Fixed Right Live Order Ticket */}
+        {/* Desktop Fixed Right Column: Live Order Ticket + Quick Actions */}
         <div className="hidden lg:block">
-          <div className="sticky top-20 h-[calc(100vh-6.5rem)]">
-            <CartPanel
-              cart={cart}
-              fsmState={fsmState}
-              hasPendingConfirmation={hasPendingConfirmation}
-              awaitingHighValue={awaitingHighValue}
-              busy={streaming}
-              onUpdateQty={handleUpdateQty}
-              onClear={handleClearCart}
-              onPreview={() => sendMessage("preview my order")}
-              onConfirm={() => sendMessage("Yes, confirm order.", "confirm")}
-            />
+          <div className="sticky top-20 flex flex-col gap-4">
+            <div className={itemCount > 0 ? "max-h-[calc(100vh-6.5rem)]" : ""}>
+              <CartPanel
+                cart={cart}
+                fsmState={fsmState}
+                hasPendingConfirmation={hasPendingConfirmation}
+                awaitingHighValue={awaitingHighValue}
+                busy={streaming}
+                onUpdateQty={handleUpdateQty}
+                onClear={handleClearCart}
+                onPreview={() => sendMessage("preview my order")}
+                onConfirm={() => sendMessage("Yes, confirm order.", "confirm")}
+              />
+            </div>
+
+            {itemCount === 0 && (
+              <section
+                aria-label="Quick actions"
+                className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)]/90 p-4 shadow-[var(--shadow-card)]"
+              >
+                <div className="flex items-center gap-2 font-display text-sm font-bold text-[var(--text)]">
+                  <IconZap className="h-4 w-4 text-[var(--plum-text)]" />
+                  <span>Quick Actions</span>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2.5">
+                  <Link
+                    href="/browse"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-3 transition hover:border-[var(--plum-text)]"
+                  >
+                    <IconUtensils className="h-4 w-4 text-[var(--plum-text)]" />
+                    <p className="mt-1.5 text-xs font-bold text-[var(--text)]">Browse Menus</p>
+                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Find dishes near you</p>
+                  </Link>
+                  <Link
+                    href="/solver"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-3 transition hover:border-[var(--plum-text)]"
+                  >
+                    <IconCompass className="h-4 w-4 text-[var(--plum-text)]" />
+                    <p className="mt-1.5 text-xs font-bold text-[var(--text)]">Meal Solver</p>
+                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Multi-diner &amp; budget</p>
+                  </Link>
+                  <Link
+                    href="/group"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-3 transition hover:border-[var(--plum-text)]"
+                  >
+                    <IconUsers className="h-4 w-4 text-[var(--plum-text)]" />
+                    <p className="mt-1.5 text-xs font-bold text-[var(--text)]">Group Order</p>
+                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Exact paise split</p>
+                  </Link>
+                  <Link
+                    href="/profile"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/70 p-3 transition hover:border-[var(--plum-text)]"
+                  >
+                    <IconUser className="h-4 w-4 text-[var(--plum-text)]" />
+                    <p className="mt-1.5 text-xs font-bold text-[var(--text)]">Update Profile</p>
+                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Diet &amp; allergens</p>
+                  </Link>
+                </div>
+              </section>
+            )}
           </div>
         </div>
       </div>
 
       {/* Mobile Sticky Bottom Cart Bar */}
-      <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[var(--border-strong)] bg-[var(--surface)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
+      <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[var(--border-strong)] bg-[var(--bg)]/95 px-4 py-2.5 backdrop-blur-xl lg:hidden">
         <button
           type="button"
           onClick={() => setSheetOpen(true)}
-          className="flex w-full items-center justify-between rounded-xl bg-[var(--plum)] px-4 py-2.5 text-sm font-semibold text-white"
+          className="btn-plum flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
         >
           <span>
             Order Ticket · {itemCount} item{itemCount === 1 ? "" : "s"}
@@ -699,7 +827,7 @@ export default function GenieChatPage() {
           role="dialog"
           aria-modal="true"
           aria-label="Order ticket drawer"
-          className="fixed inset-0 z-50 flex items-end bg-black/50 lg:hidden"
+          className="fixed inset-0 z-50 flex items-end bg-black/60 backdrop-blur-sm lg:hidden"
           onClick={(e) => {
             if (e.target === e.currentTarget) setSheetOpen(false);
           }}
@@ -733,9 +861,9 @@ export default function GenieChatPage() {
           role="dialog"
           aria-modal="true"
           aria-label="Safety receipt details"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 text-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 text-xs shadow-[var(--shadow-ticket)]">
             <div className="flex items-start justify-between gap-2">
               <h2 className="font-display text-base font-bold text-[var(--text)]">
                 Diet &amp; Allergen Receipt: {whyNot.dishName}
@@ -753,7 +881,7 @@ export default function GenieChatPage() {
               {whyNot.checks.map((c) => (
                 <li
                   key={c.rule}
-                  className="flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5"
+                  className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-2.5"
                 >
                   <span
                     className={`font-bold ${c.passed ? "text-[var(--leaf-text)]" : "text-[var(--chilli-text)]"}`}

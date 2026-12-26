@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { IconShieldCheck, IconUser } from "@/components/Icons";
 import { API_BASE_URL, ApiClientError, apiFetch } from "@/lib/api";
 import { formatAllergen, formatDiet } from "@/lib/format";
 import type { SafeUser } from "@/lib/types";
@@ -97,12 +98,17 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-2">
       <form
         onSubmit={saveProfile}
-        className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6"
+        className="hero-wave-bg space-y-4 rounded-2xl border border-[var(--border-strong)] p-6 shadow-[var(--shadow-card)]"
       >
-        <h1 className="font-display text-xl font-bold text-[var(--text)]">Diet &amp; Allergen Profile</h1>
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--plum-text)]/35 bg-[var(--plum-soft)] text-[var(--plum-text)]">
+            <IconUser className="h-5 w-5" />
+          </span>
+          <h1 className="font-display text-xl font-bold text-[var(--text)]">Diet &amp; Allergen Profile</h1>
+        </div>
         <div>
           <label htmlFor="p-city" className="block text-xs font-medium text-[var(--text-muted)]">City</label>
           <select
@@ -110,7 +116,7 @@ export default function ProfilePage() {
             name="city"
             value={city}
             onChange={(e) => setCity(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
           >
             {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
@@ -120,9 +126,10 @@ export default function ProfilePage() {
           <input
             id="p-addr"
             name="address"
+            autoComplete="street-address"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
           />
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -133,7 +140,7 @@ export default function ProfilePage() {
               name="diet"
               value={diet}
               onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
-              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
             >
               {DIETS.map((d) => <option key={d} value={d}>{formatDiet(d)}</option>)}
             </select>
@@ -146,7 +153,7 @@ export default function ProfilePage() {
               type="number"
               value={budget}
               onChange={(e) => setBudget(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm tabular-nums text-[var(--text)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm tabular-nums text-[var(--text)]"
             />
           </div>
         </div>
@@ -165,10 +172,10 @@ export default function ProfilePage() {
                       prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a],
                     )
                   }
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                  className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                     active
-                      ? "border-[var(--chilli)] bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
-                      : "border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)] hover:border-[var(--plum-text)]"
+                      ? "border-[var(--chilli)] bg-[var(--chilli-soft)] text-[var(--chilli-text)] shadow-[0_0_16px_-4px_rgba(200,50,30,0.6)]"
+                      : "border-[var(--border-strong)] bg-[var(--surface-input)] text-[var(--text)] hover:border-[var(--plum-text)]"
                   }`}
                 >
                   {active ? `✕ ${formatAllergen(a)}` : formatAllergen(a)}
@@ -180,13 +187,14 @@ export default function ProfilePage() {
         {msg && <p role="status" className="text-xs font-medium text-[var(--leaf-text)]">{msg}</p>}
         <button
           type="submit"
-          className="rounded-xl bg-[var(--plum)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--plum-hover)]"
+          className="btn-plum inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition"
         >
-          Save Profile
+          <IconShieldCheck className="h-4 w-4" />
+          <span>Save Profile</span>
         </button>
       </form>
 
-      <section className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
+      <section className="space-y-4 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)] p-6 shadow-[var(--shadow-card)]">
         <div>
           <h2 className="font-display text-xl font-bold text-[var(--text)]">MCP Bearer Tokens</h2>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
@@ -205,13 +213,13 @@ export default function ProfilePage() {
               value={tokenLabel}
               onChange={(e) => setTokenLabel(e.target.value)}
               placeholder="e.g. cursor-desktop"
-              className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
           <button
             type="button"
             onClick={() => void handleCreateToken()}
-            className="shrink-0 rounded-xl bg-[var(--plum)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--plum-hover)]"
+            className="btn-plum shrink-0 rounded-xl px-4 py-2 text-xs font-semibold text-white"
           >
             Generate Token
           </button>

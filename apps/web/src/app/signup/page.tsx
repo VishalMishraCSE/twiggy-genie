@@ -59,11 +59,11 @@ export default function SignupPage() {
 
   return (
     <div className="mx-auto max-w-lg py-8">
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-        <h1 className="font-display text-xl font-bold text-[var(--text)]">Create your Twiggy account</h1>
+      <div className="hero-wave-bg rounded-2xl border border-[var(--border-strong)] p-6 shadow-[var(--shadow-ticket)]">
+        <h1 className="font-display text-2xl font-bold text-[var(--text)]">Create your Twiggy account</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           Already registered?{" "}
-          <Link href="/login" className="font-medium text-[var(--plum-text)] hover:underline">
+          <Link href="/login" className="font-semibold text-[var(--plum-text)] hover:underline">
             Log in
           </Link>
         </p>
@@ -76,10 +76,12 @@ export default function SignupPage() {
               </label>
               <input
                 id="name"
+                name="name"
+                autoComplete="name"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+                className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
               />
             </div>
             <div>
@@ -88,9 +90,10 @@ export default function SignupPage() {
               </label>
               <select
                 id="city"
+                name="city"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+                className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
               >
                 {CITIES.map((c) => (
                   <option key={c} value={c}>
@@ -107,11 +110,13 @@ export default function SignupPage() {
             </label>
             <input
               id="signup-email"
+              name="email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
 
@@ -121,12 +126,14 @@ export default function SignupPage() {
             </label>
             <input
               id="signup-password"
+              name="password"
               type="password"
+              autoComplete="new-password"
               required
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
 
@@ -136,10 +143,12 @@ export default function SignupPage() {
             </label>
             <input
               id="address"
+              name="address"
+              autoComplete="street-address"
               required
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
 
@@ -150,9 +159,10 @@ export default function SignupPage() {
               </label>
               <select
                 id="diet"
+                name="diet"
                 value={diet}
                 onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+                className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
               >
                 {DIETS.map((d) => (
                   <option key={d} value={d}>
@@ -167,11 +177,12 @@ export default function SignupPage() {
               </label>
               <input
                 id="budget"
+                name="budget"
                 type="number"
                 min={50}
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+                className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm tabular-nums text-[var(--text)]"
               />
             </div>
           </div>
@@ -189,10 +200,10 @@ export default function SignupPage() {
                     type="button"
                     onClick={() => toggleAllergen(a)}
                     aria-pressed={active}
-                    className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                       active
-                        ? "border-[var(--chilli)] bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
-                        : "border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)] hover:border-[var(--plum-text)]"
+                        ? "border-[var(--chilli)] bg-[var(--chilli-soft)] text-[var(--chilli-text)] shadow-[0_0_16px_-4px_rgba(200,50,30,0.6)]"
+                        : "border-[var(--border-strong)] bg-[var(--surface-input)] text-[var(--text)] hover:border-[var(--plum-text)]"
                     }`}
                   >
                     {active ? `✕ ${formatAllergen(a)}` : formatAllergen(a)}
@@ -203,7 +214,7 @@ export default function SignupPage() {
           </fieldset>
 
           {error && (
-            <p role="alert" className="rounded-lg bg-[var(--chilli-soft)] p-2 text-xs text-[var(--chilli-text)]">
+            <p role="alert" className="rounded-xl border border-[var(--chilli)]/40 bg-[var(--chilli-soft)] p-2.5 text-xs text-[var(--chilli-text)]">
               {error}
             </p>
           )}
@@ -211,7 +222,7 @@ export default function SignupPage() {
           <button
             type="submit"
             disabled={busy}
-            className="w-full rounded-xl bg-[var(--accent)] py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="btn-plum w-full rounded-xl py-2.5 text-sm font-semibold text-white transition disabled:opacity-50"
           >
             {busy ? "Creating account…" : "Sign up"}
           </button>

@@ -23,7 +23,7 @@ export function ToolTrace({ trace }: { trace: ToolTraceEntry[] }) {
   const totalMs = trace.reduce((s, t) => s + t.durationMs, 0);
 
   return (
-    <div className="mt-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs">
+    <div className="mt-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-card)]/90 text-xs">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}

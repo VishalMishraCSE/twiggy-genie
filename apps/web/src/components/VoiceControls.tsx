@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { IconMic } from "./Icons";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -79,7 +80,6 @@ export function VoiceControls({
       }
     };
     rec.onerror = (ev) => {
-      // Only show a voice error if the user explicitly clicked the Mic button
       if (userInitiatedRef.current && ev?.error !== "aborted") {
         setVoiceError("Could not capture speech — you can type instead.");
       }
@@ -104,11 +104,7 @@ export function VoiceControls({
   };
 
   if (!supported) {
-    return (
-      <span className="text-[11px] text-[var(--text-muted)]">
-        Text mode
-      </span>
-    );
+    return null;
   }
 
   return (
@@ -118,20 +114,21 @@ export function VoiceControls({
         onClick={startListening}
         disabled={listening}
         aria-label="Speak order request"
-        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
           listening
             ? "border-[var(--plum)] bg-[var(--plum-soft)] text-[var(--plum-text)]"
-            : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--plum-text)]"
+            : "border-[var(--border-strong)] bg-[var(--surface-card)] text-[var(--text-muted)] hover:border-[var(--plum-text)] hover:text-[var(--text)]"
         }`}
       >
-        {listening ? "Listening…" : "Mic"}
+        <IconMic className="h-3.5 w-3.5" />
+        <span>{listening ? "Listening…" : "Voice"}</span>
       </button>
       {lastAssistantReply && (
         <button
           type="button"
           onClick={speakLastReply}
           aria-label="Read last reply aloud"
-          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+          className="rounded-full border border-[var(--border)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] hover:border-[var(--plum-text)] hover:text-[var(--text)]"
         >
           Speak reply
         </button>
@@ -141,7 +138,7 @@ export function VoiceControls({
         <div
           role="dialog"
           aria-label="Review spoken confirmation"
-          className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-[var(--turmeric)]/60 bg-[var(--turmeric-soft)] px-3 py-2 text-xs text-[var(--turmeric-text)]"
+          className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-[var(--turmeric)]/60 bg-[var(--turmeric-soft)] px-3 py-2 text-xs text-[var(--turmeric-text)]"
         >
           <span>
             Heard: <strong>&ldquo;{pendingSpokenYes}&rdquo;</strong> — confirm on screen before ordering:
@@ -152,14 +149,14 @@ export function VoiceControls({
               onTranscriptReady(pendingSpokenYes);
               setPendingSpokenYes(null);
             }}
-            className="rounded-md bg-[var(--leaf)] px-2.5 py-1 font-semibold text-white"
+            className="rounded-lg bg-[var(--leaf)] px-2.5 py-1 font-semibold text-white"
           >
             Approve Transcript
           </button>
           <button
             type="button"
             onClick={() => setPendingSpokenYes(null)}
-            className="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[var(--text)]"
+            className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[var(--text)]"
           >
             Discard
           </button>

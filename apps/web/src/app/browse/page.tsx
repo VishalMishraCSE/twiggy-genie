@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { DietBadge } from "@/components/ChatCards";
+import { IconCart, IconChilli, IconClock, IconInfo } from "@/components/Icons";
 import { ApiClientError, apiFetch, formatRupees } from "@/lib/api";
+import { getCuisineImage, getDishImage } from "@/lib/dish-images";
+import { formatAllergen } from "@/lib/format";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
 const CUISINES = [
@@ -18,6 +21,13 @@ const CUISINES = [
   "North Indian",
   "Seafood",
 ];
+
+function humanizeReason(text: string): string {
+  return text.replace(
+    /\b(tree_nut|peanut|dairy|gluten|soy|egg|shellfish|sesame|mustard|fish)\b/gi,
+    (m) => formatAllergen(m.toLowerCase()),
+  );
+}
 
 interface RestaurantCard {
   id: string;
@@ -59,6 +69,7 @@ export default function BrowsePage() {
   const [restaurants, setRestaurants] = useState<RestaurantCard[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [menuName, setMenuName] = useState("");
+  const [menuCuisine, setMenuCuisine] = useState("");
   const [dishes, setDishes] = useState<MenuDish[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [whyNot, setWhyNot] = useState<{
@@ -91,15 +102,15 @@ export default function BrowsePage() {
     void loadRestaurants();
   }, [loadRestaurants]);
 
-  const openMenu = async (id: string, name: string) => {
+  const openMenu = async (id: string, name: string, restCuisine: string) => {
     setSelectedId(id);
     setMenuName(name);
+    setMenuCuisine(restCuisine);
     setStatusMsg(null);
     const res = await apiFetch<{ dishes: MenuDish[] }>(
       `/api/restaurants/${id}/menu`,
     );
     setDishes(res.dishes);
-    // On mobile, bring the opened menu directly into view so users don't hunt below 18 cards
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       requestAnimationFrame(() => {
         menuSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -136,8 +147,8 @@ export default function BrowsePage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+    <div className="space-y-5">
+      <div className="hero-wave-bg flex flex-wrap items-end gap-3 rounded-2xl border border-[var(--border-strong)] p-4 shadow-[var(--shadow-card)]">
         <div>
           <label htmlFor="b-city" className="block text-[11px] font-medium text-[var(--text-muted)]">City</label>
           <select
@@ -145,7 +156,7 @@ export default function BrowsePage() {
             name="city"
             value={city}
             onChange={(e) => setCity(e.target.value)}
-            className="mt-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs text-[var(--text)]"
+            className="mt-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--text)]"
           >
             {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
@@ -157,7 +168,7 @@ export default function BrowsePage() {
             name="cuisine"
             value={cuisine}
             onChange={(e) => setCuisine(e.target.value)}
-            className="mt-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs text-[var(--text)]"
+            className="mt-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-xs text-[var(--text)]"
           >
             {CUISINES.map((c) => <option key={c || "all"} value={c}>{c || "All cuisines"}</option>)}
           </select>
@@ -171,11 +182,13 @@ export default function BrowsePage() {
             placeholder="e.g. 300"
             value={maxPrice}
             onChange={(e) => setMaxPrice(e.target.value)}
-            className="mt-1 w-24 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs tabular-nums text-[var(--text)]"
+            className="mt-1 w-28 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-xs tabular-nums text-[var(--text)]"
           />
         </div>
-        <label className="flex cursor-pointer items-center gap-2 pb-1.5 text-xs font-medium text-[var(--text)]">
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-xs font-medium text-[var(--text)]">
           <input
+            id="b-veg"
+            name="vegOnly"
             type="checkbox"
             checked={vegOnly}
             onChange={(e) => setVegOnly(e.target.checked)}
@@ -187,7 +200,7 @@ export default function BrowsePage() {
       {statusMsg && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--leaf)]/40 bg-[var(--leaf-soft)] px-4 py-2.5 text-xs font-medium text-[var(--leaf-text)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--leaf)]/45 bg-[var(--leaf-soft)] px-4 py-2.5 text-xs font-medium text-[var(--leaf-text)]"
         >
           <span>{statusMsg}</span>
           <Link href="/" className="font-semibold underline">Open Ticket</Link>
@@ -197,7 +210,7 @@ export default function BrowsePage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_1.15fr]">
         <div className="space-y-2.5">
           {restaurants.length === 0 ? (
-            <p className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-xs text-[var(--text-muted)]">
+            <p className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-xs text-[var(--text-muted)]">
               No open restaurants match those filters for your safety profile.
             </p>
           ) : (
@@ -205,20 +218,28 @@ export default function BrowsePage() {
               <button
                 key={r.id}
                 type="button"
-                onClick={() => void openMenu(r.id, r.name)}
-                className={`flex w-full items-center justify-between rounded-xl border p-4 text-left transition ${
+                onClick={() => void openMenu(r.id, r.name, r.cuisine)}
+                className={`flex w-full items-center gap-3.5 rounded-2xl border p-3.5 text-left transition ${
                   selectedId === r.id
-                    ? "border-[var(--plum)] bg-[var(--plum-soft)]"
-                    : "border-[var(--border)] bg-[var(--surface)] hover:border-[var(--plum-text)]"
+                    ? "border-[var(--plum-text)] bg-[var(--plum-soft)] shadow-[var(--shadow-glow)]"
+                    : "border-[var(--border-strong)] bg-[var(--surface-card)] hover:border-[var(--plum-text)]/70"
                 }`}
               >
-                <div>
-                  <p className="font-display text-sm font-bold text-[var(--text)]">{r.name}</p>
+                <img
+                  src={getCuisineImage(r.cuisine)}
+                  alt={r.name}
+                  width={54}
+                  height={54}
+                  loading="lazy"
+                  className="h-[54px] w-[54px] shrink-0 rounded-xl border border-[var(--border-strong)] object-cover"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-display text-sm font-bold text-[var(--text)]">{r.name}</p>
                   <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                    {r.cuisine} · {r.openHours} IST · ★ {r.rating}
+                    {r.cuisine} · {r.openHours} IST · <span className="whitespace-nowrap">★ {r.rating}</span>
                   </p>
                 </div>
-                <div className="text-right tabular-nums text-xs">
+                <div className="shrink-0 text-right tabular-nums text-xs whitespace-nowrap">
                   <p className="font-semibold text-[var(--text)]">~{r.estimatedEtaMinutes} min</p>
                   <p className="text-[11px] font-medium text-[var(--leaf-text)]">
                     {r.safeDishCount} matching · from {formatRupees(r.minSafePricePaise)}
@@ -231,19 +252,26 @@ export default function BrowsePage() {
 
         <div
           ref={menuSectionRef}
-          className="scroll-mt-24 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
+          className="scroll-mt-24 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-[var(--shadow-card)]"
         >
-          <h2 className="font-display text-base font-bold text-[var(--text)]">
+          <h2 className="font-display text-lg font-bold text-[var(--text)]">
             {selectedId ? menuName : "Select a restaurant to view menu"}
           </h2>
           <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
             Uses the restaurant&apos;s listed ingredients; cross-contamination can&apos;t be ruled out.
           </p>
 
-          {/* No clipped inner scroll on mobile; scrollable sticky panel on desktop */}
-          <ul className="mt-3 divide-y divide-[var(--border)] lg:max-h-[65vh] lg:overflow-y-auto">
+          <ul className="mt-3 divide-y divide-[var(--border)] lg:max-h-[68vh] lg:overflow-y-auto">
             {dishes.map((d) => (
-              <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-3 sm:flex-nowrap">
+              <li key={d.id} className="flex flex-wrap items-center gap-3 py-3 sm:flex-nowrap">
+                <img
+                  src={getDishImage(d.name, menuCuisine)}
+                  alt={d.name}
+                  width={56}
+                  height={56}
+                  loading="lazy"
+                  className="h-14 w-14 shrink-0 rounded-xl border border-[var(--border-strong)] object-cover"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <DietBadge vegType={d.vegType} jainFriendly={d.jainFriendly} />
@@ -251,13 +279,21 @@ export default function BrowsePage() {
                       {formatRupees(d.pricePaise)}
                     </span>
                   </div>
-                  <p className="mt-1 text-sm font-semibold text-[var(--text)]">{d.name}</p>
-                  <p className="tabular-nums text-xs text-[var(--text-muted)]">
-                    {d.spiceLevel > 0 ? `Spice ${d.spiceLevel}/5` : "Mild"} · ~{d.etaMinutes} min
+                  <p className="mt-1 truncate text-sm font-semibold text-[var(--text)]">{d.name}</p>
+                  <p className="flex items-center gap-2 tabular-nums text-[11px] text-[var(--text-muted)]">
+                    <span className="inline-flex items-center gap-1">
+                      <IconChilli className="h-3.5 w-3.5 text-[#ef4444]" />
+                      {d.spiceLevel > 0 ? `Spice ${d.spiceLevel}/5` : "Mild"}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <IconClock className="h-3.5 w-3.5 opacity-80" />
+                      ~{d.etaMinutes} min
+                    </span>
                   </p>
                   {!d.safety.allowed && (
                     <p className="mt-1 text-[11px] font-medium text-[var(--chilli-text)]">
-                      Blocked: {d.safety.blockingReasons.join(" ")}
+                      Blocked: {humanizeReason(d.safety.blockingReasons.join(" "))}
                     </p>
                   )}
                 </div>
@@ -271,18 +307,27 @@ export default function BrowsePage() {
                         checks: Array<{ rule: string; passed: boolean; message: string }>;
                         disclaimer: string;
                       }>(`/api/dishes/${d.id}/why-not`);
-                      setWhyNot(res);
+                      setWhyNot({
+                        ...res,
+                        checks: res.checks.map((c) => ({ ...c, message: humanizeReason(c.message) })),
+                      });
                     }}
-                    className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] hover:border-[var(--plum-text)]"
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] hover:border-[var(--plum-text)]"
                   >
+                    <IconInfo className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                     Why?
                   </button>
                   <button
                     type="button"
                     disabled={!d.safety.allowed}
                     onClick={() => void addDish(d.id, d.name)}
-                    className="rounded-lg bg-[var(--plum)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--plum-hover)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)]"
+                    className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                      d.safety.allowed
+                        ? "btn-plum text-white"
+                        : "cursor-not-allowed border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-muted)]"
+                    }`}
                   >
+                    {d.safety.allowed && <IconCart className="h-3.5 w-3.5" />}
                     {d.safety.allowed ? "Add" : "Blocked"}
                   </button>
                 </div>
@@ -297,9 +342,9 @@ export default function BrowsePage() {
           role="dialog"
           aria-modal="true"
           aria-label="Safety receipt details"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 text-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 text-xs shadow-[var(--shadow-ticket)]">
             <div className="flex items-start justify-between">
               <h3 className="font-display text-base font-bold text-[var(--text)]">
                 Diet &amp; Allergen Receipt: {whyNot.dishName}
@@ -315,7 +360,7 @@ export default function BrowsePage() {
             </div>
             <ul className="mt-3 space-y-2">
               {whyNot.checks.map((c) => (
-                <li key={c.rule} className="flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                <li key={c.rule} className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-2.5">
                   <span className={c.passed ? "font-bold text-[var(--leaf-text)]" : "font-bold text-[var(--chilli-text)]"}>
                     {c.passed ? "✓" : "✕"}
                   </span>

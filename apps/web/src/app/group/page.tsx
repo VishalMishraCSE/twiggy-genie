@@ -44,8 +44,8 @@ export default function GroupLauncherPage() {
 
   return (
     <div className="mx-auto max-w-lg py-10">
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-        <h1 className="text-xl font-bold text-[var(--text)]">Start a Safe Group Order</h1>
+      <div className="hero-wave-bg rounded-2xl border border-[var(--border-strong)] p-6 shadow-[var(--shadow-ticket)]">
+        <h1 className="font-display text-xl font-bold text-[var(--text)]">Start a Safe Group Order</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           Guests join via an expiring share link (no account needed). Every item is checked against{" "}
           <strong>the person it is for</strong>, split exactly to the paisa including fees, and guest
@@ -57,21 +57,23 @@ export default function GroupLauncherPage() {
             <label htmlFor="g-title" className="block text-xs text-[var(--text-muted)]">Group name</label>
             <input
               id="g-title"
+              name="title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
           <div>
             <label htmlFor="g-ttl" className="block text-xs text-[var(--text-muted)]">Link expires in (minutes)</label>
             <input
               id="g-ttl"
+              name="expiresInMinutes"
               type="number"
               min={5}
               max={240}
               value={minutes}
               onChange={(e) => setMinutes(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2 text-sm tabular-nums text-[var(--text)]"
             />
           </div>
           {error && <p role="alert" className="text-xs text-[var(--chilli-text)]">{error}</p>}
@@ -79,7 +81,7 @@ export default function GroupLauncherPage() {
             type="button"
             disabled={busy}
             onClick={() => void createGroup()}
-            className="w-full rounded-xl bg-[var(--accent)] py-2.5 text-sm font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="btn-plum w-full rounded-xl py-2.5 text-sm font-semibold text-white transition disabled:opacity-50"
           >
             {busy ? "Creating link…" : "Create Expiring Share Link"}
           </button>

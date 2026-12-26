@@ -1,8 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { formatRupees } from "@/lib/api";
-import { DietBadge } from "./ChatCards";
+import { getDishImage } from "@/lib/dish-images";
 import type { CartView } from "@/lib/types";
+import { DietBadge } from "./ChatCards";
+import {
+  IconCart,
+  IconCheckCircle,
+  IconLeaf,
+  IconShieldCheck,
+  IconUtensils,
+  IconZap,
+} from "./Icons";
 
 interface CartPanelProps {
   cart: CartView | null;
@@ -18,7 +28,7 @@ interface CartPanelProps {
 }
 
 /**
- * The signature Live Order Ticket component.
+ * The signature Live Order Ticket component (obsidian-plum glowing card).
  * Safety rule: NEVER skips preview and explicit confirmation, including the
  * second confirmation above ₹2,000.
  */
@@ -52,30 +62,38 @@ export function CartPanel({
   return (
     <aside
       aria-label="Live order ticket"
-      className="flex h-full flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-ticket)] shadow-[var(--shadow-ticket)]"
+      className="ticket-glow flex h-full flex-col rounded-2xl border border-[var(--border-strong)] shadow-[var(--shadow-ticket)]"
     >
-      {/* Ticket header */}
-      <div className="ticket-edge flex items-start justify-between gap-2 px-4 pt-4 pb-3">
-        <div className="min-w-0">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--plum-text)]">
-            Live Order Ticket
-          </p>
-          <h2 className="mt-0.5 truncate font-display text-base font-bold text-[var(--text)]">
-            {cart?.restaurant ? cart.restaurant.name : "No items yet"}
-          </h2>
-          <p className="text-xs tabular-nums text-[var(--text-muted)]">
-            {cart?.restaurant
-              ? `ETA ~${cart.restaurant.etaMinutes ?? "?"} min · ${cart.restaurant.isOpenNow ? "Open now" : "Closed"}`
-              : "Pick a dish from Genie or Browse"}
-          </p>
+      {/* Ticket header matching reference top bar */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--plum-text)]/30 bg-[var(--plum-soft)] text-[var(--plum-text)]">
+            <IconCart className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="truncate font-display text-sm font-bold text-[var(--text)]">
+              Live Order Ticket
+            </h2>
+            {cart?.restaurant && (
+              <p className="truncate text-[11px] tabular-nums text-[var(--text-muted)]">
+                {cart.restaurant.name} · ~{cart.restaurant.etaMinutes ?? "?"} min
+              </p>
+            )}
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {!hasItems && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--leaf)]/45 bg-[var(--leaf-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--leaf-text)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--leaf-dot)]" aria-hidden="true" />
+              Live
+            </span>
+          )}
           {hasItems && (
             <button
               type="button"
               disabled={busy}
               onClick={() => void onClear()}
-              className="rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:border-[var(--chilli)] hover:text-[var(--chilli-text)] disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:border-[var(--chilli)] hover:text-[var(--chilli-text)] disabled:opacity-50"
             >
               Clear
             </button>
@@ -85,7 +103,7 @@ export function CartPanel({
               type="button"
               onClick={onCloseSheet}
               aria-label="Close order ticket"
-              className="rounded-md border border-[var(--border)] px-2 py-1 text-xs font-semibold text-[var(--text)]"
+              className="rounded-lg border border-[var(--border-strong)] px-2 py-1 text-xs font-semibold text-[var(--text)]"
             >
               ✕
             </button>
@@ -94,73 +112,144 @@ export function CartPanel({
       </div>
 
       {!hasItems ? (
-        <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-          <span
-            aria-hidden="true"
-            className="flex h-12 w-12 items-center justify-center rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-elevated)] font-display text-lg text-[var(--plum-text)]"
-          >
-            ₹
-          </span>
-          <p className="mt-3 font-display text-sm font-semibold text-[var(--text)]">
+        <div className="flex flex-1 flex-col items-center justify-center px-6 py-8 text-center">
+          {/* Glowing radiating cart tile from reference images */}
+          <div className="relative flex h-20 w-20 items-center justify-center">
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 88 88"
+              className="pointer-events-none absolute -top-2 -right-2 h-8 w-8 text-[var(--plum-text)] opacity-80"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="4"
+              strokeLinecap="round"
+            >
+              <path d="M18 32L32 18" />
+              <path d="M36 44L58 34" />
+              <path d="M46 66L66 64" />
+            </svg>
+            <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#a855f7]/35 bg-gradient-to-br from-[#3a1f4a] to-[#1e1129] text-[#d8b4fe] shadow-[0_0_40px_-4px_rgba(168,85,247,0.5)]">
+              <IconCart className="h-7 w-7" />
+            </span>
+          </div>
+
+          <p className="mt-4 font-display text-lg font-bold text-[var(--text)]">
             Your ticket is empty
           </p>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-            Ask Genie for something spicy, veg, or dairy-free — every item you add is checked against your profile in code.
+          <p className="mt-1 max-w-[260px] text-xs leading-relaxed text-[var(--text-muted)]">
+            Pick a dish from Genie or Browse to get started.
           </p>
+
+          {/* 3 check rows from reference image #6 */}
+          <ul className="mt-5 w-full space-y-2.5 text-left text-xs text-[var(--text-muted)]">
+            <li className="flex items-start gap-2.5">
+              <IconCheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--plum-text)]" />
+              <span>We check diet &amp; allergen rules from your profile</span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <IconCheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--plum-text)]" />
+              <span>Real-time availability from the restaurant</span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <IconCheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--plum-text)]" />
+              <span>Estimated delivery time and total cost</span>
+            </li>
+          </ul>
+
+          <Link
+            href="/browse"
+            onClick={onCloseSheet}
+            className="btn-plum mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition"
+          >
+            <IconUtensils className="h-4 w-4" />
+            <span>Browse Dishes</span>
+          </Link>
+
+          {/* 3-icon trust strip from reference image #1 */}
+          <div className="mt-5 grid w-full grid-cols-3 gap-2 border-t border-[var(--border)] pt-4 text-[10px] font-medium text-[var(--text-muted)]">
+            <div className="flex flex-col items-center gap-1">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--plum-text)]">
+                <IconShieldCheck className="h-4 w-4" />
+              </span>
+              <span>Allergen-checked</span>
+            </div>
+            <div className="flex flex-col items-center gap-1">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--leaf-text)]">
+                <IconLeaf className="h-4 w-4" />
+              </span>
+              <span>Matches your diet</span>
+            </div>
+            <div className="flex flex-col items-center gap-1">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--plum-text)]">
+                <IconZap className="h-4 w-4" />
+              </span>
+              <span>Real-time pricing</span>
+            </div>
+          </div>
         </div>
       ) : (
         <>
           <ul className="flex-1 divide-y divide-[var(--border)] overflow-y-auto px-4 py-1">
             {cart!.items.map((item) => (
               <li key={item.dishId} className="py-3">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <img
+                    src={getDishImage(item.name)}
+                    alt=""
+                    width={44}
+                    height={44}
+                    className="h-11 w-11 shrink-0 rounded-xl border border-[var(--border-strong)] object-cover"
+                  />
                   <div className="min-w-0 flex-1">
-                    <DietBadge vegType={item.vegType} jainFriendly={item.jainFriendly} />
-                    <p className="mt-1 text-sm font-semibold text-[var(--text)]">{item.name}</p>
-                    <p className="mt-0.5 text-[11px] tabular-nums text-[var(--text-muted)]">
-                      {formatRupees(item.unitPricePaise)} ·{" "}
-                      {item.spiceLevel > 0 ? `Spice ${item.spiceLevel}/5` : "Mild"}
+                    <div className="flex items-start justify-between gap-2">
+                      <DietBadge vegType={item.vegType} jainFriendly={item.jainFriendly} />
+                      <span className="tabular-nums text-sm font-bold text-[var(--text)]">
+                        {formatRupees(item.lineTotalPaise)}
+                      </span>
+                    </div>
+                    <p className="mt-1 truncate text-sm font-semibold text-[var(--text)]">
+                      {item.name}
                     </p>
                     <p
-                      className={`mt-1 inline-flex items-center gap-1 text-[11px] font-medium ${
+                      className={`mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium ${
                         item.safety.allowed ? "text-[var(--leaf-text)]" : "text-[var(--chilli-text)]"
                       }`}
                     >
-                      <span aria-hidden="true">{item.safety.allowed ? "✓" : "✕"}</span>
+                      <IconShieldCheck className="h-3 w-3 shrink-0" />
                       <span>
                         {item.safety.allowed
                           ? "Diet and allergen check passed"
                           : "Blocked by safety profile"}
                       </span>
                     </p>
-                  </div>
-
-                  <div className="flex shrink-0 flex-col items-end gap-1.5">
-                    <span className="tabular-nums text-sm font-bold text-[var(--text)]">
-                      {formatRupees(item.lineTotalPaise)}
-                    </span>
-                    <div className="flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-1 py-0.5">
-                      <button
-                        type="button"
-                        aria-label={`Decrease quantity of ${item.name}`}
-                        disabled={busy}
-                        onClick={() => void onUpdateQty(item.dishId, item.quantity - 1)}
-                        className="flex h-6 w-6 items-center justify-center rounded text-sm font-semibold text-[var(--text)] hover:bg-[var(--surface-elevated)] disabled:opacity-40"
-                      >
-                        −
-                      </button>
-                      <span className="w-5 text-center tabular-nums text-xs font-semibold text-[var(--text)]">
-                        {item.quantity}
+                    <div className="mt-2 flex items-center justify-between">
+                      <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                        {formatRupees(item.unitPricePaise)} ·{" "}
+                        {item.spiceLevel > 0 ? `Spice ${item.spiceLevel}/5` : "Mild"}
                       </span>
-                      <button
-                        type="button"
-                        aria-label={`Increase quantity of ${item.name}`}
-                        disabled={busy}
-                        onClick={() => void onUpdateQty(item.dishId, item.quantity + 1)}
-                        className="flex h-6 w-6 items-center justify-center rounded text-sm font-semibold text-[var(--text)] hover:bg-[var(--surface-elevated)] disabled:opacity-40"
-                      >
-                        +
-                      </button>
+                      <div className="flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-input)] px-1 py-0.5">
+                        <button
+                          type="button"
+                          aria-label={`Decrease quantity of ${item.name}`}
+                          disabled={busy}
+                          onClick={() => void onUpdateQty(item.dishId, item.quantity - 1)}
+                          className="flex h-6 w-6 items-center justify-center rounded text-sm font-semibold text-[var(--text)] hover:bg-[var(--surface-elevated)] disabled:opacity-40"
+                        >
+                          −
+                        </button>
+                        <span className="w-5 text-center tabular-nums text-xs font-semibold text-[var(--text)]">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase quantity of ${item.name}`}
+                          disabled={busy}
+                          onClick={() => void onUpdateQty(item.dishId, item.quantity + 1)}
+                          className="flex h-6 w-6 items-center justify-center rounded text-sm font-semibold text-[var(--text)] hover:bg-[var(--surface-elevated)] disabled:opacity-40"
+                        >
+                          +
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -199,32 +288,32 @@ export function CartPanel({
 
             <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10px] font-medium">
               <span
-                className={`rounded-full px-2 py-0.5 ${
+                className={`rounded-full border px-2 py-0.5 ${
                   allChecksPassed
-                    ? "bg-[var(--leaf-soft)] text-[var(--leaf-text)]"
-                    : "bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
+                    ? "border-[var(--leaf)]/40 bg-[var(--leaf-soft)] text-[var(--leaf-text)]"
+                    : "border-[var(--chilli)]/40 bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
                 }`}
               >
                 {allChecksPassed ? "✓ Diet & allergens" : "✕ Check blocked"}
               </span>
               <span
-                className={`rounded-full px-2 py-0.5 ${
+                className={`rounded-full border px-2 py-0.5 ${
                   cart!.restaurant?.isOpenNow
-                    ? "bg-[var(--leaf-soft)] text-[var(--leaf-text)]"
-                    : "bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
+                    ? "border-[var(--leaf)]/40 bg-[var(--leaf-soft)] text-[var(--leaf-text)]"
+                    : "border-[var(--chilli)]/40 bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
                 }`}
               >
                 {cart!.restaurant?.isOpenNow ? "✓ Open" : "✕ Closed"}
               </span>
               {needsHighValue && (
-                <span className="rounded-full bg-[var(--turmeric-soft)] px-2 py-0.5 text-[var(--turmeric-text)]">
+                <span className="rounded-full border border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] px-2 py-0.5 text-[var(--turmeric-text)]">
                   ▲ 2-step confirm (&gt;₹2,000)
                 </span>
               )}
             </div>
 
             {needsHighValue && (
-              <p className="mt-2 rounded-lg border border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] p-2 text-[11px] font-medium text-[var(--turmeric-text)]">
+              <p className="mt-2 rounded-xl border border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] p-2 text-[11px] font-medium text-[var(--turmeric-text)]">
                 Above ₹2,000: Genie requires two separate confirmations before placing this order.
               </p>
             )}
@@ -239,7 +328,7 @@ export function CartPanel({
                   type="button"
                   disabled={busy || !allChecksPassed || !cart!.restaurant?.isOpenNow}
                   onClick={() => void onConfirm!()}
-                  className="w-full rounded-xl bg-[var(--leaf)] px-4 py-2.5 text-sm font-semibold text-white transition hover:brightness-95 disabled:opacity-50"
+                  className="w-full rounded-xl bg-[var(--leaf)] px-4 py-2.5 text-sm font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
                 >
                   {confirmLabel}
                 </button>
@@ -249,7 +338,7 @@ export function CartPanel({
                     type="button"
                     disabled={busy || !allChecksPassed || !cart!.restaurant?.isOpenNow}
                     onClick={() => void onPreview()}
-                    className="w-full rounded-xl bg-[var(--plum)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--plum-hover)] disabled:opacity-50"
+                    className="btn-plum w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition disabled:opacity-50"
                   >
                     Preview Order
                   </button>

@@ -4,14 +4,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { IconEye } from "@/components/Icons";
 import { ApiClientError, apiFetch } from "@/lib/api";
 import type { SafeUser } from "@/lib/types";
 
 const DEMO_USERS = [
-  { diet: "veg", email: "demo.veg@twiggy.local", label: "Veg · Bengaluru · no peanut" },
-  { diet: "jain", email: "demo.jain@twiggy.local", label: "Jain · Mumbai · no gluten" },
-  { diet: "eggetarian", email: "demo.egg@twiggy.local", label: "Eggetarian · Delhi · no shellfish" },
-  { diet: "nonveg", email: "demo.nonveg@twiggy.local", label: "Non-Veg · Hyderabad · no dairy" },
+  { diet: "veg", badge: "border-[var(--leaf)]/50 bg-[var(--leaf-soft)] text-[var(--leaf-text)]", email: "demo.veg@twiggy.local", label: "Veg · Bengaluru · no peanut" },
+  { diet: "jain", badge: "border-[var(--leaf)]/50 bg-[var(--leaf-soft)] text-[var(--leaf-text)]", email: "demo.jain@twiggy.local", label: "Jain · Mumbai · no gluten" },
+  { diet: "eggetarian", badge: "border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] text-[var(--turmeric-text)]", email: "demo.egg@twiggy.local", label: "Eggetarian · Delhi · no shellfish" },
+  { diet: "nonveg", badge: "border-[var(--chilli)]/50 bg-[var(--chilli-soft)] text-[var(--chilli-text)]", email: "demo.nonveg@twiggy.local", label: "Non-Veg · Hyderabad · no dairy" },
 ];
 
 export default function LoginPage() {
@@ -19,6 +20,7 @@ export default function LoginPage() {
   const { setUser } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -43,11 +45,11 @@ export default function LoginPage() {
 
   return (
     <div className="mx-auto max-w-md py-10">
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-        <h1 className="font-display text-xl font-bold text-[var(--text)]">Log in to Twiggy Genie</h1>
+      <div className="hero-wave-bg rounded-2xl border border-[var(--border-strong)] p-6 shadow-[var(--shadow-ticket)]">
+        <h1 className="font-display text-2xl font-bold text-[var(--text)]">Log in to Twiggy Genie</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           New here?{" "}
-          <Link href="/signup" className="font-medium text-[var(--plum-text)] hover:underline">
+          <Link href="/signup" className="font-semibold text-[var(--plum-text)] hover:underline">
             Create an account
           </Link>
         </p>
@@ -71,27 +73,37 @@ export default function LoginPage() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-2.5 text-sm text-[var(--text)]"
             />
           </div>
           <div>
             <label htmlFor="password" className="block text-xs font-medium text-[var(--text-muted)]">
               Password
             </label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
-            />
+            <div className="relative mt-1">
+              <input
+                id="password"
+                name="password"
+                type={showPw ? "text" : "password"}
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] py-2.5 pr-10 pl-3 text-sm text-[var(--text)]"
+              />
+              <button
+                type="button"
+                aria-label={showPw ? "Hide password" : "Show password"}
+                onClick={() => setShowPw((v) => !v)}
+                className="absolute inset-y-0 right-2 flex items-center text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                <IconEye className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           {error && (
-            <p role="alert" className="rounded-lg bg-[var(--chilli-soft)] p-2 text-xs font-medium text-[var(--chilli-text)]">
+            <p role="alert" className="rounded-xl border border-[var(--chilli)]/40 bg-[var(--chilli-soft)] p-2.5 text-xs font-medium text-[var(--chilli-text)]">
               {error}
             </p>
           )}
@@ -99,7 +111,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={busy}
-            className="w-full rounded-xl bg-[var(--accent)] py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="btn-plum w-full rounded-xl py-2.5 text-sm font-semibold text-white transition disabled:opacity-50"
           >
             {busy ? "Signing in…" : "Log in"}
           </button>
@@ -109,16 +121,18 @@ export default function LoginPage() {
           <p className="text-xs font-medium text-[var(--text-muted)]">
             Try a seeded demo account (dummy data):
           </p>
-          <div className="mt-2 grid grid-cols-1 gap-2">
+          <div className="mt-2.5 grid grid-cols-1 gap-2">
             {DEMO_USERS.map((d) => (
               <button
                 key={d.email}
                 type="button"
                 disabled={busy}
                 onClick={() => void submitLogin(d.email, "TwiggyDemo123!")}
-                className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2 text-left text-xs transition hover:border-[var(--accent)]"
+                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)]/80 px-3 py-2 text-left text-xs transition hover:border-[var(--plum-text)]"
               >
-                <span className="font-semibold uppercase text-[var(--leaf-text)]">{d.diet}</span>
+                <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${d.badge}`}>
+                  {d.diet}
+                </span>
                 <span className="text-[var(--text)]">{d.label}</span>
               </button>
             ))}

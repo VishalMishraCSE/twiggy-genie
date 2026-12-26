@@ -24,7 +24,8 @@ export const metadata: Metadata = {
     "Safe Indian food ordering by conversation with code-enforced allergen, diet, budget, and confirmation checks.",
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('twiggy_theme');if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches){document.documentElement.setAttribute('data-theme','dark');}else{document.documentElement.setAttribute('data-theme','light');}}catch(e){}})();`;
+// Default to obsidian-plum dark theme matching reference UI; respects persisted user toggle
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('twiggy_theme');if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}else{document.documentElement.setAttribute('data-theme','dark');}}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`;
 
 export default function RootLayout({
   children,
@@ -34,6 +35,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      data-theme="dark"
       className={`${bricolage.variable} ${figtree.variable}`}
       suppressHydrationWarning
     >
@@ -43,7 +45,7 @@ export default function RootLayout({
       <body className="min-h-screen antialiased">
         <AuthProvider>
           <Navbar />
-          <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">{children}</main>
+          <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">{children}</main>
         </AuthProvider>
       </body>
     </html>

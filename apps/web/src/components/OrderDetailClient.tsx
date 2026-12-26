@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { IconClock } from "@/components/Icons";
 import { API_BASE_URL, ApiClientError, apiFetch, formatRupees } from "@/lib/api";
 import type { OrderDetail } from "@/lib/types";
 
@@ -51,7 +52,6 @@ export function OrderDetailClient() {
     void loadOrder();
   }, [loadOrder]);
 
-  // 1-second local tick for server-backed Cancel window countdown
   useEffect(() => {
     if (!order?.cancelWindowEndsAt || !order.canCancel) return;
     const timer = setInterval(() => {
@@ -64,7 +64,6 @@ export function OrderDetailClient() {
     return () => clearInterval(timer);
   }, [order?.cancelWindowEndsAt, order?.canCancel, loadOrder]);
 
-  // Live SSE — closes immediately on DELIVERED / CANCELLED / terminal event (never stuck Reconnecting)
   const isTerminal = order?.status === "DELIVERED" || order?.status === "CANCELLED";
   useEffect(() => {
     if (!user || !id || isTerminal) {
@@ -94,7 +93,6 @@ export function OrderDetailClient() {
       void loadOrder();
     });
     es.onerror = () => {
-      // Workers close each short SSE tick cleanly; keep showing Live while reconnecting in background
       if (es.readyState === EventSource.CLOSED) setStreamStatus("connecting");
     };
     return () => es.close();
@@ -157,11 +155,11 @@ export function OrderDetailClient() {
   const activeIdx = LIFECYCLE.indexOf(order.status);
   const badge =
     order.status === "DELIVERED"
-      ? { label: "Delivered", dot: "bg-[var(--leaf)]", cls: "border-[var(--leaf)]/40 bg-[var(--leaf-soft)] text-[var(--leaf-text)]" }
+      ? { label: "Delivered", dot: "bg-[var(--leaf-dot)]", cls: "border-[var(--leaf)]/45 bg-[var(--leaf-soft)] text-[var(--leaf-text)]" }
       : order.status === "CANCELLED"
-        ? { label: "Cancelled", dot: "bg-[var(--chilli)]", cls: "border-[var(--chilli)]/40 bg-[var(--chilli-soft)] text-[var(--chilli-text)]" }
+        ? { label: "Cancelled", dot: "bg-[var(--chilli)]", cls: "border-[var(--chilli)]/45 bg-[var(--chilli-soft)] text-[var(--chilli-text)]" }
         : streamStatus === "live"
-          ? { label: "Live", dot: "bg-[var(--leaf)]", cls: "border-[var(--leaf)]/40 bg-[var(--leaf-soft)] text-[var(--leaf-text)]" }
+          ? { label: "Live", dot: "bg-[var(--leaf-dot)]", cls: "border-[var(--leaf)]/45 bg-[var(--leaf-soft)] text-[var(--leaf-text)]" }
           : { label: "Connecting…", dot: "bg-[var(--turmeric)]", cls: "border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] text-[var(--turmeric-text)]" };
 
   const cancelRemainingMs =
@@ -194,19 +192,21 @@ export function OrderDetailClient() {
         </p>
       )}
 
-      <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5">
+      <div className="hero-wave-bg rounded-2xl border border-[var(--border-strong)] p-5 shadow-[var(--shadow-card)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-display text-xl font-bold text-[var(--text)]">
             {order.status.replace(/_/g, " ")}
           </p>
-          <p className="tabular-nums text-sm text-[var(--text-muted)]">
-            ETA ~{order.etaMinutes} min
-            {order.delayedExtraMinutes > 0 && (
-              <span className="ml-2 font-medium text-[var(--turmeric-text)]">
-                (+{order.delayedExtraMinutes} min delay)
-              </span>
-            )}
-          </p>
+          {order.status !== "CANCELLED" && (
+            <p className="tabular-nums text-sm text-[var(--text-muted)]">
+              ETA ~{order.etaMinutes} min
+              {order.delayedExtraMinutes > 0 && (
+                <span className="ml-2 font-medium text-[var(--turmeric-text)]">
+                  (+{order.delayedExtraMinutes} min delay)
+                </span>
+              )}
+            </p>
+          )}
         </div>
 
         {order.status !== "CANCELLED" && (
@@ -214,22 +214,24 @@ export function OrderDetailClient() {
             {LIFECYCLE.map((stage, idx) => (
               <li
                 key={stage}
-                className={`rounded-lg border px-2 py-2 text-center font-semibold ${
+                className={`rounded-xl border px-2 py-2.5 text-center font-semibold ${
                   idx <= activeIdx
-                    ? "border-[var(--leaf)]/40 bg-[var(--leaf-soft)] text-[var(--leaf-text)]"
-                    : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]"
+                    ? "border-[var(--leaf)]/50 bg-[var(--leaf-soft)] text-[var(--leaf-text)]"
+                    : "border-[var(--border)] bg-[var(--surface-input)]/70 text-[var(--text-muted)]"
                 }`}
               >
-                {stage.replace(/_/g, " ")}
+                {idx <= activeIdx ? `✓ ${stage.replace(/_/g, " ")}` : stage.replace(/_/g, " ")}
               </li>
             ))}
           </ol>
         )}
 
-        {/* Cancel countdown from server schedule */}
         {order.canCancel && order.cancelWindowEndsAt && (
-          <p className="mt-4 rounded-xl border border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] px-3 py-2 text-xs font-medium text-[var(--turmeric-text)] tabular-nums">
-            Cancel available for <strong>{formatCountdown(cancelRemainingMs)}</strong> (while Placed or Accepted, per server schedule).
+          <p className="mt-4 flex items-center gap-2 rounded-xl border border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] px-3 py-2 text-xs font-medium text-[var(--turmeric-text)] tabular-nums">
+            <IconClock className="h-4 w-4 shrink-0" />
+            <span>
+              Cancel available for <strong>{formatCountdown(cancelRemainingMs)}</strong> (while Placed or Accepted, per server schedule).
+            </span>
           </p>
         )}
 
@@ -239,7 +241,7 @@ export function OrderDetailClient() {
               type="button"
               disabled={busy}
               onClick={() => setConfirmCancelOpen(true)}
-              className="rounded-xl border border-[var(--chilli)]/50 bg-[var(--chilli-soft)] px-4 py-2 text-xs font-semibold text-[var(--chilli-text)] transition hover:brightness-95 disabled:opacity-50"
+              className="rounded-xl border border-[var(--chilli)]/50 bg-[var(--chilli-soft)] px-4 py-2 text-xs font-semibold text-[var(--chilli-text)] transition hover:brightness-110 disabled:opacity-50"
             >
               Cancel Order
             </button>
@@ -252,7 +254,7 @@ export function OrderDetailClient() {
                 type="button"
                 disabled={busy}
                 onClick={() => void handleCancel()}
-                className="rounded-lg bg-[var(--chilli)] px-3 py-1 font-semibold text-white hover:brightness-95 disabled:opacity-50"
+                className="rounded-lg bg-[var(--chilli)] px-3 py-1 font-semibold text-white hover:brightness-105 disabled:opacity-50"
               >
                 Yes, Cancel Order
               </button>
@@ -267,17 +269,16 @@ export function OrderDetailClient() {
           )}
         </div>
 
-        {/* Clearly labeled per-order demo controls */}
         {!isTerminal && (
           <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-dashed border-[var(--border-strong)] pt-4">
-            <span className="rounded-md bg-[var(--plum-soft)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--plum-text)]">
+            <span className="rounded-md border border-[var(--plum-text)]/30 bg-[var(--plum-soft)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--plum-text)]">
               Demo controls
             </span>
             <button
               type="button"
               disabled={busy || speedIs4x}
               onClick={() => void handleSpeedUp()}
-              className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition hover:border-[var(--plum-text)] disabled:opacity-50"
+              className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-input)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] transition hover:border-[var(--plum-text)] disabled:opacity-50"
             >
               {speedIs4x ? "Demo speed: 4× active" : "Speed up demo (4×)"}
             </button>
@@ -299,7 +300,7 @@ export function OrderDetailClient() {
                   setBusy(false);
                 }
               }}
-              className="rounded-xl border border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--turmeric-text)] hover:brightness-95 disabled:opacity-50"
+              className="rounded-xl border border-[var(--turmeric)]/50 bg-[var(--turmeric-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--turmeric-text)] hover:brightness-110 disabled:opacity-50"
             >
               Simulate +20 min delay
             </button>
@@ -337,7 +338,7 @@ export function OrderDetailClient() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-xs">
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)] p-5 text-xs">
           <h2 className="font-display text-sm font-bold text-[var(--text)]">Order Bill</h2>
           <ul className="mt-3 divide-y divide-[var(--border)]">
             {order.items.map((i) => (
@@ -356,11 +357,15 @@ export function OrderDetailClient() {
           <p className="mt-3 text-[10px] text-[var(--text-muted)]">{order.disclaimer}</p>
         </div>
 
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-xs">
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-card)] p-5 text-xs">
           <h2 className="font-display text-sm font-bold text-[var(--text)]">Timeline</h2>
-          <ul className="mt-3 space-y-2.5">
+          <ul className="mt-3 space-y-3 border-l border-[var(--border-strong)] pl-4">
             {order.events.map((ev) => (
-              <li key={ev.seq} className="border-l-2 border-[var(--plum-text)] pl-3">
+              <li key={ev.seq} className="relative">
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1 -left-[21px] h-2.5 w-2.5 rounded-full border-2 border-[var(--surface-card)] bg-[var(--leaf-dot)]"
+                />
                 <p className="font-semibold text-[var(--text)]">{ev.status.replace(/_/g, " ")}</p>
                 <p className="text-[var(--text-muted)]">{ev.message}</p>
                 <p className="tabular-nums text-[10px] text-[var(--text-muted)]">
