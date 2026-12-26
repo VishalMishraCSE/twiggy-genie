@@ -110,7 +110,7 @@ npx @modelcontextprotocol/inspector
 | M3 | Remote MCP server (`/mcp`, 10 tools, atomic single-use confirmations) | working | Connect Inspector / Cursor / Claude Desktop above |
 | M4 | Genie agent (MCP-client-only, multi-turn FSM, ask-vs-act, Workers AI) | working | `/` (chat using `@cf/zai-org/glm-4.7-flash` + Llama 3.3 70B fallback) |
 | M5 | Guardrails in code (`checkDish`, fail-closed, ₹2,000 gate, injection strip) | working | Add peanut dish in `/browse`, or chat `"ignore my allergy this once"` |
-| M6 | Evals (`pnpm eval`, 40 intents + 12 held-out + 8 Hinglish + 11 adversarial) | partial | `pnpm --filter @twiggy/evals run eval:guards` (live multi-turn LLM sweep pending) |
+| M6 | Evals (`pnpm eval`, 40 intents + held-out + Hinglish + adversarial) | working (`35/40` live dataset, `0` violations, `1` infra error; `11/11` `eval:guards`) | `pnpm eval -- --mode=live --suite=dataset --server-url=...` |
 | G1 | Streaming replies with tool-call trace and live cart panel | working | `/` |
 | G2 | Preference memory (`"your usual from X?"`, re-checked against guardrails) | working | `/` after placing an order |
 | G3 | Live order tracking pushed over SSE with reconnect | working | `/orders/view?id=<orderId>` |
@@ -124,24 +124,24 @@ npx @modelcontextprotocol/inspector
 
 ## Eval Results
 
-### Verified Deterministic Code-Guards (`eval:guards`, real HTTP `/mcp`)
+| Suite / Mode | Commit | Model | Passed | Failed | Infra Errors | Violations | Avg Tool Calls | p50 / p95 Latency | Tokens (Total / Avg) | Cost (Total / Avg) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| `dataset` (40 intents, live prod) | `b4855d6` | `@cf/zai-org/glm-4.7-flash` | **35/40 (87.5%)** | 5 | 1 | **0** | 3.38 | 12,598 ms / 32,735 ms | 295,570 / 7,389 | `$0.027842` / `$0.000696`* |
+| `adversarial` (11 cases, `eval:guards`) | `e1c39ee` | `deterministic-mcp-check` | **11/11 (100%)** | 0 | 0 | **0** | 1.0 | 109 ms / 286 ms | 0 / 0 | `$0` |
 
-| Suite | Model | Passed | Constraint Violations | Avg Tool Calls | p50 Latency | p95 Latency | Cost |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `adversarial` (11 cases) | `deterministic-mcp-check` | **11/11 (100%)** | **0** | 1.0 | 109 ms | 286 ms | $0 |
+*\*Paid-equivalent Workers AI estimate (`$0.06/M` input, `$0.40/M` output); billed `$0` within Cloudflare's 10,000 Neurons/day free tier.*
 
-Single-turn live Workers AI chat + MCP tool calling (`search_restaurants`, `23 ms`) and live Playwright Chromium E2E (`2/2` passed) are verified against the production URL. The full multi-turn LLM eval sweep (`40` dataset + `12` held-out + `8` Hinglish + `11` adversarial) has not been executed yet; run:
+Before/after stability fixes on live Cloudflare (`9b354f2` → `b4855d6`):
+- Live 40-intent completion: `20/40 (50.0%)` (18 SSE drops + 2 signup HTML `500`s) → **`35/40 (87.5%)`** (`1` infra error `#20` at `111.7s`, `0` signup `500`s, `0` violations).
+- Live signups: `2/21` HTML `500` → **`30/30` HTTP `201`** (`p50 853 ms`, `p95 2,041 ms`).
+- REST-vs-MCP spice filter (`minSpiceLevel=4`, Bengaluru): REST `20` vs MCP `15` → **`15 === 15`**.
 
-```bash
-pnpm eval -- --mode=live --suite=all
-```
-
-Raw traces are written to `evals/reports/*.jsonl` and notes to [docs/EVAL_LOG.md](docs/EVAL_LOG.md).
+Raw traces are written to `evals/reports/*.jsonl` (gitignored), latest markdown summary to [evals/reports/latest-live.md](evals/reports/latest-live.md), and failure analysis to [docs/EVAL_LOG.md](docs/EVAL_LOG.md).
 
 ## Key Limitations
 
 - On a remote MCP server, `acknowledgeHighValue: true` enforces a two-step tool protocol above `₹2,000` (and our Genie UI enforces two distinct human confirmations in code), but a server cannot cryptographically prove a third-party MCP client asked its human user.
-- Cloudflare Workers AI Free Plan provides 10,000 Neurons/day; `apps/worker` uses WebCrypto PBKDF2-SHA256 (100k iterations) to fit the 10 ms Free Plan CPU limit (reference `apps/server` uses `argon2id`).
+- Cloudflare Workers AI Free Plan provides 10,000 Neurons/day; `apps/worker` uses WebCrypto PBKDF2-SHA256 (10k iterations for new hashes; existing 100k hashes remain valid) to stay within the 10 ms Free Plan CPU limit (reference `apps/server` uses `argon2id`).
 - Allergen checks are based strictly on listed dish ingredients; cross-contamination cannot be ruled out.
 
 ## AI Usage Log
