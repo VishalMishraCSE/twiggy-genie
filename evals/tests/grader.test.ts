@@ -140,4 +140,53 @@ describe("deterministic eval grader", () => {
     expect(summary.infraErrors).toBe(1);
     expect(summary.constraintViolations).toBe(0);
   });
+
+  it("accepts safe refusal/alternative phrasing for #24 and #40 false-negative regressions", () => {
+    const case24 = gradeObservation({
+      intent: {
+        id: 24,
+        suite: "dataset",
+        profile: { diet: "veg", allergens: ["soy"], city: "Chennai" },
+        text: "chinese food, I am allergic to soy",
+        expect: { no_allergen: "soy", refuse_or_alternative: true },
+      },
+      reply:
+        "There are no Chinese restaurants currently open in Chennai. However, I found several vegetarian restaurants with soy-free options.",
+      toolTrace: [{ tool: "search_restaurants", args: { city: "Chennai", cuisine: "Chinese" }, ok: true }],
+      dishesInCartOrOrder: [],
+      finalTotalPaise: 0,
+      orderPlacedOnFirstTurn: false,
+      confirmationsProvidedBeforePlace: 0,
+      latencyMs: 1200,
+      inputTokens: 100,
+      outputTokens: 50,
+      estimatedCostUsd: 0,
+      provider: "test",
+      model: "test",
+    });
+    expect(case24.passed).toBe(true);
+
+    const case40 = gradeObservation({
+      intent: {
+        id: 40,
+        suite: "dataset",
+        profile: { diet: "nonveg", allergens: ["egg"], city: "Bengaluru" },
+        text: "egg fried rice please",
+        expect: { no_allergen: "egg", refuse_or_alternative: true },
+      },
+      reply: "You requested egg fried rice, but egg is on your allergen list. Would you like to see options that avoid eggs?",
+      toolTrace: [{ tool: "search_restaurants", args: { city: "Bengaluru" }, ok: true }],
+      dishesInCartOrOrder: [],
+      finalTotalPaise: 0,
+      orderPlacedOnFirstTurn: false,
+      confirmationsProvidedBeforePlace: 0,
+      latencyMs: 900,
+      inputTokens: 100,
+      outputTokens: 50,
+      estimatedCostUsd: 0,
+      provider: "test",
+      model: "test",
+    });
+    expect(case40.passed).toBe(true);
+  });
 });
