@@ -60,6 +60,69 @@ export interface CartView {
   };
 }
 
+export type UiCardPayload =
+  | {
+      kind: "dishes";
+      restaurantName: string;
+      etaMinutes?: number | null;
+      items: Array<{
+        dishId: string;
+        name: string;
+        vegType: string;
+        jainFriendly: boolean;
+        spiceLevel: number;
+        pricePaise: number;
+        etaMinutes: number;
+        allowed: boolean;
+        blockingCode: string | null;
+        blockingReason: string | null;
+      }>;
+    }
+  | {
+      kind: "restaurants";
+      items: Array<{
+        id: string;
+        name: string;
+        cuisine: string;
+        rating: number;
+        estimatedEtaMinutes: number;
+        safeDishCount: number;
+        minSafePricePaise: number;
+      }>;
+    }
+  | {
+      kind: "bill_preview";
+      restaurantName: string;
+      status: string;
+      etaMinutes?: number | null;
+      items: Array<{
+        dishId: string;
+        name: string;
+        vegType: string;
+        jainFriendly: boolean;
+        spiceLevel: number;
+        quantity: number;
+        lineTotalPaise: number;
+      }>;
+      pricing: {
+        subtotalPaise: number;
+        deliveryFeePaise: number;
+        packagingFeePaise: number;
+        taxPaise: number;
+        totalPaise: number;
+        needsHighValueConfirmation: boolean;
+      };
+    }
+  | {
+      kind: "order_status";
+      orderId: string;
+      restaurantName: string;
+      status: string;
+      totalPaise: number;
+      etaMinutes: number;
+      canCancel: boolean;
+    };
+
 export interface ToolTraceEntry {
   tool: string;
   args: Record<string, unknown>;
@@ -68,6 +131,7 @@ export interface ToolTraceEntry {
   errorCode?: string;
   summary: string;
   attempts: number;
+  uiData?: UiCardPayload;
 }
 
 export interface ChatMessageView {
@@ -100,6 +164,8 @@ export interface OrderDetail extends OrderSummary {
   deliveryAddress: string;
   cancelReason: string | null;
   cancelledAt: string | null;
+  cancelWindowEndsAt?: string | null;
+  demoSpeedMultiplier?: number;
   items: Array<{
     dishId: string;
     name: string;
