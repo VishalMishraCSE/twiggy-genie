@@ -103,7 +103,7 @@ export default function MealSolverPage() {
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-        <h1 className="text-xl font-bold text-white">Deterministic Meal Solver</h1>
+        <h1 className="text-xl font-bold text-[var(--text)]">Deterministic Meal Solver</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           Finds up to 3 complete single-restaurant carts in {user.city} where the{" "}
           <strong>final payable total</strong> (incl. delivery, packaging, and 5% GST) stays within budget
@@ -112,30 +112,30 @@ export default function MealSolverPage() {
 
         <div className="mt-4 grid grid-cols-2 gap-3 sm:max-w-sm">
           <div>
-            <label htmlFor="s-budget" className="block text-[11px] text-neutral-300">Max payable total (₹)</label>
+            <label htmlFor="s-budget" className="block text-[11px] text-[var(--text-muted)]">Max payable total (₹)</label>
             <input
               id="s-budget"
               type="number"
               value={maxBudget}
               onChange={(e) => setMaxBudget(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
           <div>
-            <label htmlFor="s-eta" className="block text-[11px] text-neutral-300">Max ETA (min)</label>
+            <label htmlFor="s-eta" className="block text-[11px] text-[var(--text-muted)]">Max ETA (min)</label>
             <input
               id="s-eta"
               type="number"
               value={maxEta}
               onChange={(e) => setMaxEta(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
         </div>
 
         <div className="mt-4 space-y-2">
           {diners.map((d, idx) => (
-            <div key={idx} className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--border)] bg-[#0f1115] p-3 sm:grid-cols-[1fr_140px_1fr_auto]">
+            <div key={idx} className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 sm:grid-cols-[1fr_140px_1fr_auto]">
               <input
                 type="text"
                 aria-label={`Diner ${idx + 1} label`}
@@ -143,7 +143,7 @@ export default function MealSolverPage() {
                 onChange={(e) =>
                   setDiners((prev) => prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))
                 }
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-white"
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)]"
               />
               <select
                 aria-label={`Diner ${idx + 1} diet`}
@@ -155,7 +155,7 @@ export default function MealSolverPage() {
                     ),
                   )
                 }
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-xs text-white"
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-xs text-[var(--text)]"
               >
                 {DIETS.map((dt) => <option key={dt} value={dt}>{dt}</option>)}
               </select>
@@ -166,13 +166,13 @@ export default function MealSolverPage() {
                 onChange={(e) =>
                   setDiners((prev) => prev.map((x, i) => (i === idx ? { ...x, allergensText: e.target.value } : x)))
                 }
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-white"
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)]"
               />
               {diners.length > 1 && (
                 <button
                   type="button"
                   onClick={() => setDiners((prev) => prev.filter((_, i) => i !== idx))}
-                  className="text-xs text-red-400 hover:underline"
+                  className="text-xs text-[var(--chilli-text)] hover:underline"
                 >
                   Remove
                 </button>
@@ -187,7 +187,7 @@ export default function MealSolverPage() {
             onClick={() =>
               setDiners((prev) => [...prev, { label: `Diner ${prev.length + 1}`, diet: "veg", allergensText: "" }])
             }
-            className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-neutral-200 hover:border-neutral-500"
+            className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--text)] hover:border-neutral-500"
           >
             + Add Diner
           </button>
@@ -201,18 +201,18 @@ export default function MealSolverPage() {
           </button>
         </div>
 
-        {error && <p role="alert" className="mt-3 text-xs text-red-400">{error}</p>}
+        {error && <p role="alert" className="mt-3 text-xs text-[var(--chilli-text)]">{error}</p>}
       </div>
 
       {result && (
         <div className="space-y-4">
           <p className="text-xs text-[var(--text-muted)]">
-            Solver completed in <strong className="text-white">{result.solverLatencyMs} ms</strong>
+            Solver completed in <strong className="text-[var(--text)]">{result.solverLatencyMs} ms</strong>
             {result.feasible ? ` · ${result.solutions.length} cart(s) found` : " · No feasible cart"}
           </p>
 
           {!result.feasible ? (
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 text-sm text-amber-200">
+            <div className="rounded-2xl border border-amber-500/30 bg-[var(--turmeric-soft)] p-5 text-sm text-amber-200">
               {result.blockingConstraint}
             </div>
           ) : (
@@ -224,12 +224,12 @@ export default function MealSolverPage() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h2 className="text-sm font-bold text-white">{sol.restaurantName}</h2>
+                      <h2 className="text-sm font-bold text-[var(--text)]">{sol.restaurantName}</h2>
                       <p className="text-[11px] text-[var(--text-muted)]">
                         {sol.cuisine} · ★ {sol.rating} · ETA ~{sol.etaMinutes} min
                       </p>
                     </div>
-                    <span className="rounded-lg bg-emerald-500/15 px-2 py-1 font-bold text-emerald-300">
+                    <span className="rounded-lg bg-emerald-500/15 px-2 py-1 font-bold text-[var(--leaf-text)]">
                       {formatRupees(sol.pricing.totalPaise)}
                     </span>
                   </div>
@@ -238,19 +238,19 @@ export default function MealSolverPage() {
                     {sol.assignments.map((a) => (
                       <li key={`${a.dinerId}-${a.dishId}`} className="flex justify-between gap-2 py-2">
                         <div>
-                          <p className="font-medium text-white">{a.dishName}</p>
+                          <p className="font-medium text-[var(--text)]">{a.dishName}</p>
                           <p className="text-[10px] text-[var(--text-muted)]">
                             For {a.dinerLabel} · {a.vegType}{a.jainFriendly ? " / Jain" : ""}
                           </p>
                         </div>
-                        <span className="text-neutral-300">{formatRupees(a.pricePaise)}</span>
+                        <span className="text-[var(--text-muted)]">{formatRupees(a.pricePaise)}</span>
                       </li>
                     ))}
                   </ul>
 
                   <div className="mt-3 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-muted)]">
                     <div className="flex justify-between"><span>Delivery + Pkg + GST</span><span>{formatRupees(sol.pricing.deliveryFeePaise + sol.pricing.packagingFeePaise + sol.pricing.taxPaise)}</span></div>
-                    <p className="mt-2 text-[10px] text-neutral-500">{sol.disclaimer}</p>
+                    <p className="mt-2 text-[10px] text-[var(--text-muted)]">{sol.disclaimer}</p>
                   </div>
                 </div>
               ))}

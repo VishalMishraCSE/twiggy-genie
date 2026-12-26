@@ -4,17 +4,39 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { CartPanel } from "@/components/CartPanel";
+import { ChatCards } from "@/components/ChatCards";
+import { SafeMarkdown } from "@/components/SafeMarkdown";
 import { ToolTrace } from "@/components/ToolTrace";
 import { VoiceControls } from "@/components/VoiceControls";
-import { API_BASE_URL, ApiClientError, apiFetch, getCsrfHeader } from "@/lib/api";
-import type { CartView, ChatMessageView, ToolTraceEntry } from "@/lib/types";
+import { API_BASE_URL, ApiClientError, apiFetch, formatRupees, getCsrfHeader } from "@/lib/api";
+import { formatAllergen, formatDiet, formatFsmLabel } from "@/lib/format";
+import type { CartView, ChatMessageView, ToolTraceEntry, UiCardPayload } from "@/lib/types";
 
-const QUICK_PROMPTS = [
-  "Order something spicy under ₹300 that arrives in 30 minutes",
-  "Get me a light Jain lunch",
-  "I want prawn curry",
-  "Show me a dessert under ₹150",
-];
+const NEW_CHAT_FLAG = "twiggy_new_chat_mode";
+
+function extractCards(trace: ToolTraceEntry[]): UiCardPayload[] {
+  const cards: UiCardPayload[] = [];
+  for (const t of trace) {
+    if (t.uiData) cards.push(t.uiData);
+  }
+  return cards;
+}
+
+function getFallbackChips(diet: string) {
+  const dietChip =
+    diet === "jain"
+      ? { label: "Light Jain meal", prompt: "Get me a light Jain meal" }
+      : diet === "eggetarian"
+        ? { label: "Egg dish under ₹300", prompt: "Find a tasty egg dish under ₹300" }
+        : diet === "nonveg"
+          ? { label: "Spicy biryani under ₹350", prompt: "Find a spicy biryani under ₹350" }
+          : { label: "Quick veg meal under ₹300", prompt: "Find a quick vegetarian meal under ₹300" };
+  return [
+    { label: "Spicy under ₹300", prompt: "Show spicy options under ₹300" },
+    dietChip,
+    { label: "Dessert under ₹150", prompt: "Show a safe dessert under ₹150" },
+  ];
+}
 
 export default function GenieChatPage() {
   const { user, loading: authLoading } = useAuth();
@@ -28,23 +50,74 @@ export default function GenieChatPage() {
   const [streaming, setStreaming] = useState(false);
   const [liveTrace, setLiveTrace] = useState<ToolTraceEntry[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [contextChips, setContextChips] = useState<Array<{ label: string; prompt: string }>>([]);
   const [usuals, setUsuals] = useState<Array<{ restaurantId: string; restaurantName: string; allSafeNow: boolean }>>([]);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [whyNot, setWhyNot] = useState<{
+    dishName: string;
+    checks: Array<{ rule: string; passed: boolean; message: string }>;
+    disclaimer: string;
+  } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const restoredRef = useRef(false);
 
   const loadCart = useCallback(async () => {
-    if (!user) return;
+    if (!user) return null;
     try {
       const data = await apiFetch<CartView>("/api/cart");
       setCart(data);
+      return data;
     } catch {
-      // ignore if unauthenticated
+      return null;
     }
   }, [user]);
 
+  // Restore cart, latest server conversation (with server confirmation revalidation!), suggestions, and usuals
   useEffect(() => {
-    void loadCart();
-    if (!user) return;
+    if (!user || restoredRef.current) return;
+    restoredRef.current = true;
+    void (async () => {
+      const loadedCart = await loadCart();
+      const skipRestore =
+        typeof window !== "undefined" && window.sessionStorage.getItem(NEW_CHAT_FLAG) === "1";
+
+      if (!skipRestore) {
+        try {
+          const list = await apiFetch<{ conversations: Array<{ id: string }> }>("/api/conversations");
+          const latestId = list.conversations[0]?.id;
+          if (latestId) {
+            const detail = await apiFetch<{
+              conversation: {
+                id: string;
+                fsmState: string;
+                hasPendingConfirmation: boolean;
+                awaitingHighValue: boolean;
+                staleConfirmationNotice?: string | null;
+              };
+              messages: ChatMessageView[];
+            }>(`/api/conversations/${latestId}`);
+            setConversationId(detail.conversation.id);
+            setMessages(detail.messages ?? []);
+            const serverState = detail.conversation.fsmState || "browsing";
+            const fallbackState = loadedCart && loadedCart.items.length > 0 ? "cart" : "browsing";
+            setFsmState(serverState === "browsing" && loadedCart && loadedCart.items.length > 0 ? "cart" : serverState || fallbackState);
+            setHasPendingConfirmation(Boolean(detail.conversation.hasPendingConfirmation));
+            setAwaitingHighValue(Boolean(detail.conversation.awaitingHighValue));
+            if (detail.conversation.staleConfirmationNotice) {
+              setNoticeMsg(detail.conversation.staleConfirmationNotice);
+            }
+          } else if (loadedCart && loadedCart.items.length > 0) {
+            setFsmState("cart");
+          }
+        } catch {
+          if (loadedCart && loadedCart.items.length > 0) setFsmState("cart");
+        }
+      } else if (loadedCart && loadedCart.items.length > 0) {
+        setFsmState("cart");
+      }
+    })();
+
     void apiFetch<{ suggestions: Array<{ label: string; prompt: string }> }>("/api/suggestions")
       .then((r) => setContextChips(r.suggestions))
       .catch(() => {});
@@ -52,6 +125,10 @@ export default function GenieChatPage() {
       .then((r) => setUsuals(r.usuals))
       .catch(() => {});
   }, [loadCart, user]);
+
+  useEffect(() => {
+    if (!user) restoredRef.current = false;
+  }, [user]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -65,7 +142,11 @@ export default function GenieChatPage() {
     const content = text.trim();
     if (!content && !confirmAction) return;
 
+    if (typeof window !== "undefined") {
+      window.sessionStorage.removeItem(NEW_CHAT_FLAG);
+    }
     setErrorMsg(null);
+    setNoticeMsg(null);
     setStreaming(true);
     setLiveTrace([]);
 
@@ -101,7 +182,14 @@ export default function GenieChatPage() {
       });
 
       if (!res.ok || !res.body) {
-        throw new Error(`Chat failed (${res.status})`);
+        let errText = `Chat failed (${res.status}).`;
+        try {
+          const j = (await res.json()) as { error?: { message?: string } };
+          if (j.error?.message) errText = j.error.message;
+        } catch {
+          // keep generic message
+        }
+        throw new Error(errText);
       }
 
       const reader = res.body.getReader();
@@ -154,6 +242,8 @@ export default function GenieChatPage() {
             receivedTerminal = true;
             const finalReply = String(data.reply ?? "");
             const finalTrace = (data.toolTrace as ToolTraceEntry[]) ?? collectedTrace;
+            // Clear liveTrace immediately so duplicate pills never appear alongside finalized message trace
+            setLiveTrace([]);
             setFsmState(String(data.fsmState ?? "browsing"));
             setMessages((prev) =>
               prev.map((m) =>
@@ -164,12 +254,13 @@ export default function GenieChatPage() {
             );
           } else if (evName === "error") {
             receivedTerminal = true;
+            setLiveTrace([]);
             const errText = String(data.message ?? "Streaming error.");
             setErrorMsg(errText);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId && !m.content.trim()
-                  ? { ...m, content: `Error: ${errText}`, toolTrace: collectedTrace }
+                  ? { ...m, content: `Unable to finish reply: ${errText}`, toolTrace: collectedTrace }
                   : m,
               ),
             );
@@ -178,27 +269,25 @@ export default function GenieChatPage() {
       }
 
       if (!receivedTerminal) {
-        // Re-check BOTH cart AND recent orders before offering retry so users never duplicate an order!
         let orderNote = "";
         try {
           const ordersRes = await apiFetch<{ orders: Array<{ id: string; status: string; createdAt: string }> }>("/api/orders");
           const latest = ordersRes.orders[0];
           if (latest && Date.now() - new Date(latest.createdAt).getTime() < 2 * 60_000) {
-            orderNote = ` Recent order detected: #${latest.id.slice(0, 8)} (${latest.status}) — check /orders before retrying.`;
+            orderNote = ` Recent order detected: #${latest.id.slice(0, 8)} (${latest.status}) — check Orders before retrying.`;
           }
         } catch {
-          // ignore order check error; still show recovery alert
+          // ignore order check error
         }
-        const recoveredMsg = `Genie's response stream ended unexpectedly (server runtime interrupted). Your cart and orders have been re-checked.${orderNote} Please verify before retrying.`;
+        const recoveredMsg = `Genie's response stream ended unexpectedly. Your cart and orders have been re-checked.${orderNote}`;
         setErrorMsg(recoveredMsg);
+        setLiveTrace([]);
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
               ? {
                   ...m,
-                  content: partialText
-                    ? `${partialText}\n\n[Stream interrupted — cart & orders re-checked.${orderNote}]`
-                    : `[${recoveredMsg}]`,
+                  content: partialText || recoveredMsg,
                   toolTrace: collectedTrace,
                 }
               : m,
@@ -215,12 +304,56 @@ export default function GenieChatPage() {
           orderNote = ` Recent order detected: #${latest.id.slice(0, 8)} (${latest.status}).`;
         }
       } catch { /* ignore */ }
-      const msg = `${err instanceof Error ? err.message : "Failed to reach Genie."}${orderNote}`;
-      setErrorMsg(msg);
+      setErrorMsg(`${err instanceof Error ? err.message : "Failed to reach Genie."}${orderNote}`);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId && !m.content.trim()
+            ? { ...m, content: "Could not reach Genie right now. Please try again or use Browse." }
+            : m,
+        ),
+      );
       await loadCart();
     } finally {
       setStreaming(false);
       setLiveTrace([]);
+    }
+  };
+
+  // Card Add uses the exact same guarded POST /api/cart/items endpoint
+  const handleCardAdd = async (dishId: string, dishName: string, replaceCart = false) => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const updated = await apiFetch<CartView>("/api/cart/items", {
+        method: "POST",
+        body: JSON.stringify({ dishId, quantity: 1, replaceCart }),
+      });
+      setCart(updated);
+      setHasPendingConfirmation(false);
+      setAwaitingHighValue(false);
+      setFsmState("cart");
+      setNoticeMsg(`Added ${dishName} to your ticket. Preview before confirming.`);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.code === "CART_RESTAURANT_CONFLICT") {
+        if (window.confirm(`${err.message}\n\nReplace your current ticket with this restaurant?`)) {
+          await handleCardAdd(dishId, dishName, true);
+        }
+        return;
+      }
+      setErrorMsg(err instanceof ApiClientError ? err.message : "Could not add dish.");
+    }
+  };
+
+  const handleWhyDish = async (dishId: string) => {
+    try {
+      const res = await apiFetch<{
+        dishName: string;
+        checks: Array<{ rule: string; passed: boolean; message: string }>;
+        disclaimer: string;
+      }>(`/api/dishes/${dishId}/why-not`);
+      setWhyNot(res);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiClientError ? err.message : "Could not load safety receipt.");
     }
   };
 
@@ -235,8 +368,11 @@ export default function GenieChatPage() {
       setHasPendingConfirmation(false);
       setAwaitingHighValue(false);
       setFsmState(updated.items.length > 0 ? "cart" : "browsing");
+      if (updated.items.length > 0) {
+        setNoticeMsg("Ticket updated — request a new preview before confirming.");
+      }
     } catch (err) {
-      setErrorMsg(err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Update failed.");
+      setErrorMsg(err instanceof ApiClientError ? err.message : "Update failed.");
     }
   };
 
@@ -246,11 +382,12 @@ export default function GenieChatPage() {
     setHasPendingConfirmation(false);
     setAwaitingHighValue(false);
     setFsmState("browsing");
+    setSheetOpen(false);
   };
 
   if (authLoading) {
     return (
-      <div className="py-20 text-center text-sm text-[var(--text-muted)]">
+      <div className="mx-auto max-w-3xl py-20 text-center text-sm text-[var(--text-muted)]">
         Loading Twiggy Genie…
       </div>
     );
@@ -259,26 +396,27 @@ export default function GenieChatPage() {
   if (!user) {
     return (
       <section className="mx-auto max-w-2xl py-16 text-center">
-        <span className="inline-flex items-center rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-3 py-1 text-xs font-medium text-[var(--accent)]">
-          MCP-powered · Guardrails in Code
+        <span className="inline-flex items-center rounded-full border border-[var(--plum)]/30 bg-[var(--plum-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--plum-text)]">
+          Guardrails in Code · Live Order Ticket
         </span>
-        <h1 className="mt-5 text-4xl font-bold tracking-tight text-white sm:text-5xl">
-          Order food safely with <span className="text-[var(--accent)]">Genie</span>.
+        <h1 className="mt-5 font-display text-4xl font-bold tracking-tight text-[var(--text)] sm:text-5xl">
+          Safe Indian food ordering,{" "}
+          <span className="text-[var(--plum-text)]">by conversation</span>.
         </h1>
-        <p className="mt-4 text-base text-[var(--text-muted)]">
-          Every dish is checked against your diet, allergens, budget, and opening hours in code
-          — never just a prompt. Sign in or try one of our seeded demo accounts to start.
+        <p className="mt-4 text-base leading-relaxed text-[var(--text-muted)]">
+          Every dish is verified against your diet, allergens, budget, and opening hours in code
+          — never just a prompt. Sign in or try a seeded demo account to start.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
             href="/login"
-            className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[var(--accent-hover)]"
+            className="rounded-xl bg-[var(--plum)] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[var(--plum-hover)]"
           >
             Log in / Try Demo Account
           </Link>
           <Link
             href="/signup"
-            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-6 py-3 text-sm font-semibold text-white transition hover:border-neutral-500"
+            className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-6 py-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--plum-text)]"
           >
             Create Account
           </Link>
@@ -289,190 +427,352 @@ export default function GenieChatPage() {
 
   const awaitingConfirmation =
     fsmState === "awaiting_yes" || fsmState === "awaiting_second_yes";
+  const itemCount = cart?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
+  const lastActiveId = messages.at(-1)?.id;
+  const activeAssistantHasTrace = Boolean(
+    messages.at(-1)?.role === "assistant" && (messages.at(-1)?.toolTrace.length ?? 0) > 0,
+  );
+  const chips = contextChips.length > 0 ? contextChips : getFallbackChips(user.diet);
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_360px]">
-      {/* Streaming Chat Panel (G1) */}
-      <section
-        aria-label="Genie chat"
-        className="flex min-h-[70vh] flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)]"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
-          <div>
-            <h1 className="text-sm font-semibold text-white">Genie Ordering Assistant</h1>
-            <p className="text-xs text-[var(--text-muted)]">
-              State: <span className="font-mono text-[var(--accent)]">{fsmState}</span> ·
-              All tool calls run over HTTP <span className="font-mono">/mcp</span>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setConversationId(undefined);
-              setMessages([]);
-              setFsmState(cart?.items.length ? "cart" : "browsing");
-              setHasPendingConfirmation(false);
-              setAwaitingHighValue(false);
-            }}
-            className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs text-[var(--text-muted)] hover:text-white"
-          >
-            New chat
-          </button>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
-          {messages.length === 0 && (
-            <div className="py-10 text-center">
-              <p className="text-sm font-medium text-white">
-                What are you craving in {user.city}?
-              </p>
-              <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Protected by {user.diet.toUpperCase()} diet
+    <div className="pb-20 lg:pb-0">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+        {/* Centred Chat Column */}
+        <section
+          aria-label="Genie chat"
+          className="mx-auto flex min-h-[72vh] w-full max-w-3xl flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
+            <div className="min-w-0">
+              <h1 className="font-display text-base font-bold text-[var(--text)]">
+                Genie Ordering Assistant
+              </h1>
+              <p className="text-xs text-[var(--text-muted)]">
+                {user.city} ·{" "}
+                <span className="font-semibold text-[var(--leaf-text)]">{formatDiet(user.diet)}</span>
                 {user.allergens.length > 0
-                  ? ` and blocking ${user.allergens.join(", ")}`
+                  ? ` · No ${user.allergens.map(formatAllergen).join(", ")}`
                   : ""}
-                {user.defaultBudgetRupees !== null
-                  ? ` · default budget ₹${user.defaultBudgetRupees}`
-                  : ""}
+                {" · "}
+                <span>{formatFsmLabel(fsmState)}</span>
               </p>
-              <div className="mx-auto mt-5 flex max-w-xl flex-wrap justify-center gap-2">
-                {usuals.map((u) => (
-                  <button
-                    key={u.restaurantId}
-                    type="button"
-                    disabled={!u.allSafeNow}
-                    onClick={() => void sendMessage(`Show my usual from ${u.restaurantName} (${u.restaurantId}) and preview it`)}
-                    className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50"
-                  >
-                    {u.allSafeNow ? `Your usual from ${u.restaurantName}?` : `${u.restaurantName} usual blocked/closed`}
-                  </button>
-                ))}
-                {(contextChips.length > 0 ? contextChips : QUICK_PROMPTS.map((p) => ({ label: p, prompt: p }))).map((chip) => (
-                  <button
-                    key={chip.prompt}
-                    type="button"
-                    onClick={() => void sendMessage(chip.prompt)}
-                    className="rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-neutral-200 transition hover:border-[var(--accent)] hover:text-white"
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
             </div>
-          )}
-
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  window.sessionStorage.setItem(NEW_CHAT_FLAG, "1");
+                }
+                setConversationId(undefined);
+                setMessages([]);
+                setNoticeMsg(null);
+                setErrorMsg(null);
+                setFsmState(cart?.items.length ? "cart" : "browsing");
+                setHasPendingConfirmation(false);
+                setAwaitingHighValue(false);
+              }}
+              className="shrink-0 rounded-lg border border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-[var(--text)] transition hover:border-[var(--plum-text)]"
             >
+              New chat
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5">
+            {messages.length === 0 && (
+              <div className="py-8 text-center">
+                <p className="font-display text-xl font-semibold text-[var(--text)]">
+                  What are you craving in {user.city}?
+                </p>
+                <p className="mt-1.5 text-xs text-[var(--text-muted)]">
+                  Filtered automatically for {formatDiet(user.diet)}
+                  {user.allergens.length > 0
+                    ? ` and blocking ${user.allergens.map(formatAllergen).join(", ")}`
+                    : ""}
+                  {user.defaultBudgetRupees !== null
+                    ? ` · default budget ${formatRupees(Math.round(user.defaultBudgetRupees * 100))}`
+                    : ""}
+                </p>
+                <div className="mx-auto mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+                  {usuals.map((u) => (
+                    <button
+                      key={u.restaurantId}
+                      type="button"
+                      disabled={!u.allSafeNow}
+                      onClick={() => void sendMessage(`Show my usual from ${u.restaurantName} and preview it`)}
+                      className="rounded-full border border-[var(--leaf)]/40 bg-[var(--leaf-soft)] px-3.5 py-1.5 text-xs font-medium text-[var(--leaf-text)] disabled:opacity-50"
+                    >
+                      {u.allSafeNow ? `Your usual from ${u.restaurantName}?` : `${u.restaurantName} unavailable`}
+                    </button>
+                  ))}
+                  {chips.map((chip) => (
+                    <button
+                      key={chip.prompt}
+                      type="button"
+                      onClick={() => void sendMessage(chip.prompt)}
+                      className="rounded-full border border-[var(--border-strong)] bg-[var(--bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text)] transition hover:border-[var(--plum-text)] hover:bg-[var(--plum-soft)]"
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {messages.map((m) => {
+              const isActiveAssistant = streaming && m.id === lastActiveId && m.role === "assistant";
+              const cards = m.role === "assistant" ? extractCards(m.toolTrace) : [];
+              return (
+                <div
+                  key={m.id}
+                  className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
+                >
+                  {m.role === "user" ? (
+                    <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-[var(--plum)] px-4 py-2.5 text-sm leading-relaxed text-white">
+                      {m.content}
+                    </div>
+                  ) : (
+                    <div className="w-full max-w-[94%]">
+                      <div className="rounded-2xl rounded-bl-sm border border-[var(--border)] bg-[var(--surface-elevated)] px-4 py-3 text-[var(--text)]">
+                        {m.content ? (
+                          <SafeMarkdown content={m.content} isStreaming={isActiveAssistant} />
+                        ) : isActiveAssistant ? (
+                          <p className="text-sm text-[var(--text-muted)]">Checking safe options…</p>
+                        ) : null}
+                      </div>
+
+                      {cards.length > 0 && (
+                        <ChatCards
+                          cards={cards}
+                          busy={streaming}
+                          onAddDish={(dishId, name) => handleCardAdd(dishId, name)}
+                          onWhyDish={handleWhyDish}
+                          onExploreRestaurant={(name) => void sendMessage(`Show the safe menu from ${name}`)}
+                        />
+                      )}
+
+                      {m.toolTrace.length > 0 && <ToolTrace trace={m.toolTrace} />}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Only render liveTrace while streaming and BEFORE finalized trace attaches */}
+            {streaming && liveTrace.length > 0 && !activeAssistantHasTrace && (
+              <div className="max-w-[94%]">
+                <ToolTrace trace={liveTrace} />
+              </div>
+            )}
+
+            {awaitingConfirmation && !streaming && (
               <div
-                className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-                  m.role === "user"
-                    ? "bg-[var(--accent)] text-white"
-                    : "border border-[var(--border)] bg-[var(--surface-elevated)] text-neutral-100"
+                role="status"
+                className={`flex flex-wrap items-center gap-3 rounded-xl border p-3 text-xs ${
+                  awaitingHighValue || fsmState === "awaiting_second_yes"
+                    ? "border-[var(--turmeric)]/60 bg-[var(--turmeric-soft)] text-[var(--turmeric-text)]"
+                    : "border-[var(--leaf)]/40 bg-[var(--leaf-soft)] text-[var(--text)]"
                 }`}
               >
-                {m.content || (streaming && m.role === "assistant" ? "Thinking…" : "")}
+                <span className="flex-1 font-medium">
+                  {fsmState === "awaiting_second_yes"
+                    ? "Final confirmation (2/2) needed to place this order above ₹2,000."
+                    : awaitingHighValue
+                      ? "Above ₹2,000: please give confirmation 1 of 2 to continue."
+                      : hasPendingConfirmation
+                        ? "Preview ready. Confirm to place your order?"
+                        : "Acknowledge the warning above to get a fresh preview."}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void sendMessage("Yes, confirm order.", "confirm")}
+                  className="rounded-lg bg-[var(--leaf)] px-3.5 py-1.5 font-semibold text-white hover:brightness-95"
+                >
+                  {fsmState === "awaiting_second_yes"
+                    ? "Place Order (2/2)"
+                    : awaitingHighValue
+                      ? "Confirm (1/2)"
+                      : "Yes, Confirm"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void sendMessage("Cancel confirmation.", "cancel")}
+                  className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 font-medium text-[var(--text)]"
+                >
+                  Edit / Cancel
+                </button>
               </div>
-              {m.role === "assistant" && m.toolTrace.length > 0 && (
-                <div className="w-full max-w-[85%]">
-                  <ToolTrace trace={m.toolTrace} />
-                </div>
-              )}
-            </div>
-          ))}
+            )}
 
-          {streaming && liveTrace.length > 0 && (
-            <div className="max-w-[85%]">
-              <ToolTrace trace={liveTrace} />
-            </div>
-          )}
-
-          {awaitingConfirmation && !streaming && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-              <span className="flex-1">
-                {fsmState === "awaiting_second_yes"
-                  ? "Final confirmation (2/2) needed to place this order above ₹2,000."
-                  : awaitingHighValue
-                    ? "High-value order (> ₹2,000). Give confirmation 1 of 2 to continue."
-                    : hasPendingConfirmation
-                      ? "Preview ready. Confirm to place your order?"
-                      : "Acknowledge warning to proceed."}
-              </span>
-              <button
-                type="button"
-                onClick={() => void sendMessage("Yes, confirm order.", "confirm")}
-                className="rounded-lg bg-[var(--safe)] px-3 py-1.5 font-semibold text-neutral-950"
+            {noticeMsg && (
+              <div
+                role="status"
+                className="rounded-xl border border-[var(--plum)]/30 bg-[var(--plum-soft)] px-3 py-2 text-xs font-medium text-[var(--plum-text)]"
               >
-                {fsmState === "awaiting_second_yes" ? "Place Order (2/2)" : "Yes, Confirm"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void sendMessage("Cancel confirmation.", "cancel")}
-                className="rounded-lg border border-neutral-600 px-3 py-1.5 text-neutral-200"
+                {noticeMsg}
+              </div>
+            )}
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[var(--chilli)]/40 bg-[var(--chilli-soft)] px-3 py-2 text-xs font-medium text-[var(--chilli-text)]"
               >
-                Edit / Cancel
-              </button>
-            </div>
-          )}
+                {errorMsg}
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </div>
 
-          {errorMsg && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300"
-            >
-              {errorMsg}
-            </div>
-          )}
-          <div ref={bottomRef} />
-        </div>
-
-        <div className="border-t border-[var(--border)] p-3 space-y-2">
-          <VoiceControls
-            onTranscriptReady={(t) => void sendMessage(t)}
-            lastAssistantReply={messages.filter((m) => m.role === "assistant").at(-1)?.content}
-          />
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendMessage(input);
-            }}
-            className="flex gap-2"
-          >
-            <label htmlFor="genie-input" className="sr-only">
-              Message Genie
-            </label>
-            <input
-              id="genie-input"
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="e.g. spicy veg under ₹300, or 'kuch teekha 300 ke andar'..."
-              disabled={streaming}
-              className="flex-1 rounded-xl border border-[var(--border)] bg-[#0f1115] px-4 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+          <div className="space-y-2 border-t border-[var(--border)] p-3">
+            <VoiceControls
+              onTranscriptReady={(t) => void sendMessage(t)}
+              lastAssistantReply={messages.filter((m) => m.role === "assistant").at(-1)?.content}
             />
-            <button
-              type="submit"
-              disabled={streaming || !input.trim()}
-              className="rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendMessage(input);
+              }}
+              className="flex gap-2"
             >
-              {streaming ? "…" : "Send"}
-            </button>
-          </form>
-        </div>
-      </section>
+              <label htmlFor="genie-input" className="sr-only">
+                Message Genie
+              </label>
+              <input
+                id="genie-input"
+                name="message"
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Ask Genie for veg, spicy, under ₹300..."
+                disabled={streaming}
+                className="min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--plum-text)] focus:outline-none disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={streaming || !input.trim()}
+                className="shrink-0 rounded-xl bg-[var(--plum)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--plum-hover)] disabled:opacity-50"
+              >
+                {streaming ? "…" : "Send"}
+              </button>
+            </form>
+          </div>
+        </section>
 
-      {/* Live Cart Panel */}
-      <CartPanel
-        cart={cart}
-        fsmState={fsmState}
-        busy={streaming}
-        onUpdateQty={handleUpdateQty}
-        onClear={handleClearCart}
-        onPreview={() => sendMessage("preview my order")}
-        onConfirm={() => sendMessage("Yes, confirm order.", "confirm")}
-      />
+        {/* Desktop Fixed Right Live Order Ticket */}
+        <div className="hidden lg:block">
+          <div className="sticky top-20 h-[calc(100vh-6.5rem)]">
+            <CartPanel
+              cart={cart}
+              fsmState={fsmState}
+              hasPendingConfirmation={hasPendingConfirmation}
+              awaitingHighValue={awaitingHighValue}
+              busy={streaming}
+              onUpdateQty={handleUpdateQty}
+              onClear={handleClearCart}
+              onPreview={() => sendMessage("preview my order")}
+              onConfirm={() => sendMessage("Yes, confirm order.", "confirm")}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Mobile Sticky Bottom Cart Bar */}
+      <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[var(--border-strong)] bg-[var(--surface)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
+        <button
+          type="button"
+          onClick={() => setSheetOpen(true)}
+          className="flex w-full items-center justify-between rounded-xl bg-[var(--plum)] px-4 py-2.5 text-sm font-semibold text-white"
+        >
+          <span>
+            Order Ticket · {itemCount} item{itemCount === 1 ? "" : "s"}
+          </span>
+          <span className="tabular-nums">
+            {cart ? formatRupees(cart.pricing.totalPaise) : "₹0"}
+          </span>
+        </button>
+      </div>
+
+      {/* Mobile Bottom Sheet Order Ticket */}
+      {sheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Order ticket drawer"
+          className="fixed inset-0 z-50 flex items-end bg-black/50 lg:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSheetOpen(false);
+          }}
+        >
+          <div className="max-h-[85vh] w-full overflow-y-auto rounded-t-3xl bg-[var(--surface-ticket)] p-1">
+            <CartPanel
+              cart={cart}
+              fsmState={fsmState}
+              hasPendingConfirmation={hasPendingConfirmation}
+              awaitingHighValue={awaitingHighValue}
+              busy={streaming}
+              onUpdateQty={handleUpdateQty}
+              onClear={handleClearCart}
+              onPreview={async () => {
+                setSheetOpen(false);
+                await sendMessage("preview my order");
+              }}
+              onConfirm={async () => {
+                setSheetOpen(false);
+                await sendMessage("Yes, confirm order.", "confirm");
+              }}
+              onCloseSheet={() => setSheetOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Safety Receipt Modal */}
+      {whyNot && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Safety receipt details"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 text-xs">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="font-display text-base font-bold text-[var(--text)]">
+                Diet &amp; Allergen Receipt: {whyNot.dishName}
+              </h2>
+              <button
+                type="button"
+                aria-label="Close safety receipt"
+                onClick={() => setWhyNot(null)}
+                className="rounded px-2 py-0.5 text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                ✕
+              </button>
+            </div>
+            <ul className="mt-3 space-y-2">
+              {whyNot.checks.map((c) => (
+                <li
+                  key={c.rule}
+                  className="flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5"
+                >
+                  <span
+                    className={`font-bold ${c.passed ? "text-[var(--leaf-text)]" : "text-[var(--chilli-text)]"}`}
+                  >
+                    {c.passed ? "✓" : "✕"}
+                  </span>
+                  <span>
+                    <strong className="uppercase text-[var(--text)]">{c.rule}:</strong>{" "}
+                    <span className="text-[var(--text-muted)]">{c.message}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-[11px] leading-snug text-[var(--text-muted)]">
+              {whyNot.disclaimer}
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { ApiClientError, apiFetch } from "@/lib/api";
+import { formatAllergen, formatDiet } from "@/lib/format";
 import type { SafeUser } from "@/lib/types";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
@@ -59,10 +60,10 @@ export default function SignupPage() {
   return (
     <div className="mx-auto max-w-lg py-8">
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-        <h1 className="text-xl font-bold text-white">Create your Twiggy account</h1>
+        <h1 className="font-display text-xl font-bold text-[var(--text)]">Create your Twiggy account</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           Already registered?{" "}
-          <Link href="/login" className="text-[var(--accent)] hover:underline">
+          <Link href="/login" className="font-medium text-[var(--plum-text)] hover:underline">
             Log in
           </Link>
         </p>
@@ -70,7 +71,7 @@ export default function SignupPage() {
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="name" className="block text-xs font-medium text-neutral-300">
+              <label htmlFor="name" className="block text-xs font-medium text-[var(--text-muted)]">
                 Full name
               </label>
               <input
@@ -78,18 +79,18 @@ export default function SignupPage() {
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
               />
             </div>
             <div>
-              <label htmlFor="city" className="block text-xs font-medium text-neutral-300">
+              <label htmlFor="city" className="block text-xs font-medium text-[var(--text-muted)]">
                 City
               </label>
               <select
                 id="city"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
               >
                 {CITIES.map((c) => (
                   <option key={c} value={c}>
@@ -101,7 +102,7 @@ export default function SignupPage() {
           </div>
 
           <div>
-            <label htmlFor="signup-email" className="block text-xs font-medium text-neutral-300">
+            <label htmlFor="signup-email" className="block text-xs font-medium text-[var(--text-muted)]">
               Email
             </label>
             <input
@@ -110,12 +111,12 @@ export default function SignupPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
 
           <div>
-            <label htmlFor="signup-password" className="block text-xs font-medium text-neutral-300">
+            <label htmlFor="signup-password" className="block text-xs font-medium text-[var(--text-muted)]">
               Password (min 8 chars)
             </label>
             <input
@@ -125,12 +126,12 @@ export default function SignupPage() {
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
 
           <div>
-            <label htmlFor="address" className="block text-xs font-medium text-neutral-300">
+            <label htmlFor="address" className="block text-xs font-medium text-[var(--text-muted)]">
               Delivery address
             </label>
             <input
@@ -138,30 +139,30 @@ export default function SignupPage() {
               required
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="diet" className="block text-xs font-medium text-neutral-300">
+              <label htmlFor="diet" className="block text-xs font-medium text-[var(--text-muted)]">
                 Diet
               </label>
               <select
                 id="diet"
                 value={diet}
                 onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
               >
                 {DIETS.map((d) => (
                   <option key={d} value={d}>
-                    {d}
+                    {formatDiet(d)}
                   </option>
                 ))}
               </select>
             </div>
             <div>
-              <label htmlFor="budget" className="block text-xs font-medium text-neutral-300">
+              <label htmlFor="budget" className="block text-xs font-medium text-[var(--text-muted)]">
                 Default budget (₹, optional)
               </label>
               <input
@@ -170,13 +171,13 @@ export default function SignupPage() {
                 min={50}
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+                className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
               />
             </div>
           </div>
 
           <fieldset>
-            <legend className="text-xs font-medium text-neutral-300">
+            <legend className="text-xs font-medium text-[var(--text-muted)]">
               Allergens to strictly block in code
             </legend>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -190,11 +191,11 @@ export default function SignupPage() {
                     aria-pressed={active}
                     className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                       active
-                        ? "border-red-500 bg-red-500/20 text-red-200"
-                        : "border-[var(--border)] bg-[var(--surface-elevated)] text-neutral-300"
+                        ? "border-[var(--chilli)] bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
+                        : "border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)] hover:border-[var(--plum-text)]"
                     }`}
                   >
-                    {active ? `✕ ${a}` : a}
+                    {active ? `✕ ${formatAllergen(a)}` : formatAllergen(a)}
                   </button>
                 );
               })}
@@ -202,7 +203,7 @@ export default function SignupPage() {
           </fieldset>
 
           {error && (
-            <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-xs text-red-300">
+            <p role="alert" className="rounded-lg bg-[var(--chilli-soft)] p-2 text-xs text-[var(--chilli-text)]">
               {error}
             </p>
           )}

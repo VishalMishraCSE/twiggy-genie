@@ -44,10 +44,10 @@ export default function LoginPage() {
   return (
     <div className="mx-auto max-w-md py-10">
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-        <h1 className="text-xl font-bold text-white">Log in to Twiggy Genie</h1>
+        <h1 className="font-display text-xl font-bold text-[var(--text)]">Log in to Twiggy Genie</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           New here?{" "}
-          <Link href="/signup" className="text-[var(--accent)] hover:underline">
+          <Link href="/signup" className="font-medium text-[var(--plum-text)] hover:underline">
             Create an account
           </Link>
         </p>
@@ -60,36 +60,38 @@ export default function LoginPage() {
           className="mt-5 space-y-4"
         >
           <div>
-            <label htmlFor="email" className="block text-xs font-medium text-neutral-300">
+            <label htmlFor="email" className="block text-xs font-medium text-[var(--text-muted)]">
               Email
             </label>
             <input
               id="email"
+              name="email"
               type="email"
               required
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
           <div>
-            <label htmlFor="password" className="block text-xs font-medium text-neutral-300">
+            <label htmlFor="password" className="block text-xs font-medium text-[var(--text-muted)]">
               Password
             </label>
             <input
               id="password"
+              name="password"
               type="password"
               required
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
 
           {error && (
-            <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-xs text-red-300">
+            <p role="alert" className="rounded-lg bg-[var(--chilli-soft)] p-2 text-xs font-medium text-[var(--chilli-text)]">
               {error}
             </p>
           )}
@@ -116,8 +118,8 @@ export default function LoginPage() {
                 onClick={() => void submitLogin(d.email, "TwiggyDemo123!")}
                 className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2 text-left text-xs transition hover:border-[var(--accent)]"
               >
-                <span className="font-semibold uppercase text-[var(--safe)]">{d.diet}</span>
-                <span className="text-neutral-300">{d.label}</span>
+                <span className="font-semibold uppercase text-[var(--leaf-text)]">{d.diet}</span>
+                <span className="text-[var(--text)]">{d.label}</span>
               </button>
             ))}
           </div>

@@ -128,14 +128,14 @@ export function GroupRoomClient() {
   };
 
   if (!group) {
-    return <div className="py-16 text-center text-sm text-red-400">{error ?? "Loading group…"}</div>;
+    return <div className="py-16 text-center text-sm text-[var(--chilli-text)]">{error ?? "Loading group…"}</div>;
   }
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div>
-          <h1 className="text-xl font-bold text-white">{group.title}</h1>
+          <h1 className="text-xl font-bold text-[var(--text)]">{group.title}</h1>
           <p className="text-xs text-[var(--text-muted)]">
             {group.city} · Expires {new Date(group.expiresAt).toLocaleTimeString()} · Guest data auto-purges on expiry
           </p>
@@ -150,60 +150,60 @@ export function GroupRoomClient() {
       </div>
 
       {feedAllMsg && <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">{feedAllMsg}</p>}
-      {error && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="rounded-xl bg-[var(--chilli-soft)] p-3 text-xs text-[var(--chilli-text)]">{error}</p>}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <div className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-xs">
-          <h2 className="text-sm font-semibold text-white">Join as Guest (no account needed)</h2>
+          <h2 className="text-sm font-semibold text-[var(--text)]">Join as Guest (no account needed)</h2>
           <div className="grid grid-cols-2 gap-2">
-            <input placeholder="Your name" value={guestName} onChange={(e) => setGuestName(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-white" />
-            <select value={guestDiet} onChange={(e) => setGuestDiet(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-white">
+            <input placeholder="Your name" value={guestName} onChange={(e) => setGuestName(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[var(--text)]" />
+            <select value={guestDiet} onChange={(e) => setGuestDiet(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[var(--text)]">
               <option value="veg">veg</option>
               <option value="jain">jain</option>
               <option value="eggetarian">eggetarian</option>
               <option value="nonveg">nonveg</option>
             </select>
-            <input placeholder="Allergens (peanut, dairy)" value={guestAllergens} onChange={(e) => setGuestAllergens(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-white" />
-            <input placeholder="Spending cap (₹)" type="number" value={guestCap} onChange={(e) => setGuestCap(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-white" />
+            <input placeholder="Allergens (peanut, dairy)" value={guestAllergens} onChange={(e) => setGuestAllergens(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[var(--text)]" />
+            <input placeholder="Spending cap (₹)" type="number" value={guestCap} onChange={(e) => setGuestCap(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[var(--text)]" />
           </div>
-          <button type="button" onClick={() => void join()} className="rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] px-4 py-2 font-semibold text-white hover:border-[var(--accent)]">
+          <button type="button" onClick={() => void join()} className="rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] px-4 py-2 font-semibold text-[var(--text)] hover:border-[var(--accent)]">
             Join Group
           </button>
 
           <div className="border-t border-[var(--border)] pt-4">
-            <h3 className="font-semibold text-white">Add Dish (checked against selected person)</h3>
+            <h3 className="font-semibold text-[var(--text)]">Add Dish (checked against selected person)</h3>
             <div className="mt-2 flex gap-2">
-              <select value={activePid} onChange={(e) => setActivePid(e.target.value)} className="flex-1 rounded-lg border border-[var(--border)] bg-[#0f1115] px-2 py-2 text-white">
+              <select value={activePid} onChange={(e) => setActivePid(e.target.value)} className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-2 text-[var(--text)]">
                 {group.participants.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({p.diet}{p.allergens.length ? `, no ${p.allergens.join("/")}` : ""})
                   </option>
                 ))}
               </select>
-              <input value={dishId} onChange={(e) => setDishId(e.target.value)} placeholder="D0001" className="w-24 rounded-lg border border-[var(--border)] bg-[#0f1115] px-2 py-2 text-white" />
+              <input value={dishId} onChange={(e) => setDishId(e.target.value)} placeholder="D0001" className="w-24 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-2 text-[var(--text)]" />
               <button type="button" onClick={() => void addItem()} className="rounded-lg bg-[var(--accent)] px-3 py-2 font-semibold text-white">Add</button>
             </div>
           </div>
         </div>
 
         <div className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-xs">
-          <h2 className="text-sm font-semibold text-white">Exact Split (incl. fees & GST)</h2>
+          <h2 className="text-sm font-semibold text-[var(--text)]">Exact Split (incl. fees & GST)</h2>
           <ul className="divide-y divide-[var(--border)]">
             {group.split.shares.map((s) => (
               <li key={s.participantId} className="flex items-center justify-between py-2">
-                <span className="text-neutral-200">
+                <span className="text-[var(--text)]">
                   {s.name}
                   {s.exceedsCap && <span className="ml-2 text-amber-400">Over cap</span>}
                 </span>
-                <span className="font-semibold text-white">{formatRupees(s.totalSharePaise)}</span>
+                <span className="font-semibold text-[var(--text)]">{formatRupees(s.totalSharePaise)}</span>
               </li>
             ))}
           </ul>
-          <div className="flex justify-between border-t border-[var(--border)] pt-2 text-sm font-bold text-white">
+          <div className="flex justify-between border-t border-[var(--border)] pt-2 text-sm font-bold text-[var(--text)]">
             <span>Group Total</span>
             <span>{formatRupees(group.split.pricing.totalPaise)}</span>
           </div>
-          <p className="text-[10px] text-neutral-500">{group.disclaimer}</p>
+          <p className="text-[10px] text-[var(--text-muted)]">{group.disclaimer}</p>
           {user && group.status === "open" && group.items.length > 0 && (
             <button
               type="button"
@@ -216,7 +216,7 @@ export function GroupRoomClient() {
                   setError(err instanceof ApiClientError ? err.message : "Host-only action.");
                 }
               }}
-              className="w-full rounded-xl bg-[var(--safe)] py-2.5 text-sm font-semibold text-neutral-950"
+              className="w-full rounded-xl bg-[var(--safe)] py-2.5 text-sm font-semibold text-[var(--text)]"
             >
               Host: Place Group Order
             </button>

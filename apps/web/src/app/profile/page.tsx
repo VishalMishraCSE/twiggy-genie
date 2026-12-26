@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { API_BASE_URL, ApiClientError, apiFetch } from "@/lib/api";
+import { formatAllergen, formatDiet } from "@/lib/format";
 import type { SafeUser } from "@/lib/types";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
@@ -65,7 +66,7 @@ export default function ProfilePage() {
         }),
       });
       setUser(res.user);
-      setMsg("Profile saved. Guardrails now use your updated settings.");
+      setMsg("Profile saved. Diet and allergen checks now use your updated settings.");
     } catch (err) {
       setMsg(err instanceof ApiClientError ? err.message : "Failed to save.");
     }
@@ -90,7 +91,7 @@ export default function ProfilePage() {
   if (!user) {
     return (
       <div className="py-16 text-center text-sm text-[var(--text-muted)]">
-        Please <Link href="/login" className="text-[var(--accent)] underline">log in</Link> to manage your profile and MCP tokens.
+        Please <Link href="/login" className="font-semibold text-[var(--plum-text)] underline">log in</Link> to manage your profile and MCP tokens.
       </div>
     );
   }
@@ -101,52 +102,56 @@ export default function ProfilePage() {
         onSubmit={saveProfile}
         className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6"
       >
-        <h1 className="text-lg font-bold text-white">Safety Profile</h1>
+        <h1 className="font-display text-xl font-bold text-[var(--text)]">Diet &amp; Allergen Profile</h1>
         <div>
-          <label htmlFor="p-city" className="block text-xs text-neutral-300">City</label>
+          <label htmlFor="p-city" className="block text-xs font-medium text-[var(--text-muted)]">City</label>
           <select
             id="p-city"
+            name="city"
             value={city}
             onChange={(e) => setCity(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
           >
             {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
         <div>
-          <label htmlFor="p-addr" className="block text-xs text-neutral-300">Delivery address</label>
+          <label htmlFor="p-addr" className="block text-xs font-medium text-[var(--text-muted)]">Delivery address</label>
           <input
             id="p-addr"
+            name="address"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
           />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor="p-diet" className="block text-xs text-neutral-300">Diet</label>
+            <label htmlFor="p-diet" className="block text-xs font-medium text-[var(--text-muted)]">Diet</label>
             <select
               id="p-diet"
+              name="diet"
               value={diet}
               onChange={(e) => setDiet(e.target.value as (typeof DIETS)[number])}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             >
-              {DIETS.map((d) => <option key={d} value={d}>{d}</option>)}
+              {DIETS.map((d) => <option key={d} value={d}>{formatDiet(d)}</option>)}
             </select>
           </div>
           <div>
-            <label htmlFor="p-budget" className="block text-xs text-neutral-300">Default budget (₹)</label>
+            <label htmlFor="p-budget" className="block text-xs font-medium text-[var(--text-muted)]">Default budget (₹)</label>
             <input
               id="p-budget"
+              name="budget"
               type="number"
               value={budget}
               onChange={(e) => setBudget(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm tabular-nums text-[var(--text)]"
             />
           </div>
         </div>
         <div>
-          <p className="text-xs text-neutral-300">Allergens (blocked in code)</p>
+          <p className="text-xs font-medium text-[var(--text-muted)]">Allergens (blocked in code)</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {COMMON_ALLERGENS.map((a) => {
               const active = allergens.includes(a);
@@ -154,27 +159,28 @@ export default function ProfilePage() {
                 <button
                   key={a}
                   type="button"
+                  aria-pressed={active}
                   onClick={() =>
                     setAllergens((prev) =>
                       prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a],
                     )
                   }
-                  className={`rounded-full border px-3 py-1 text-xs ${
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                     active
-                      ? "border-red-500 bg-red-500/20 text-red-200"
-                      : "border-[var(--border)] text-neutral-300"
+                      ? "border-[var(--chilli)] bg-[var(--chilli-soft)] text-[var(--chilli-text)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)] hover:border-[var(--plum-text)]"
                   }`}
                 >
-                  {active ? `✕ ${a}` : a}
+                  {active ? `✕ ${formatAllergen(a)}` : formatAllergen(a)}
                 </button>
               );
             })}
           </div>
         </div>
-        {msg && <p className="text-xs text-emerald-400">{msg}</p>}
+        {msg && <p role="status" className="text-xs font-medium text-[var(--leaf-text)]">{msg}</p>}
         <button
           type="submit"
-          className="rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--accent-hover)]"
+          className="rounded-xl bg-[var(--plum)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--plum-hover)]"
         >
           Save Profile
         </button>
@@ -182,35 +188,39 @@ export default function ProfilePage() {
 
       <section className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
         <div>
-          <h2 className="text-lg font-bold text-white">MCP Bearer Tokens</h2>
+          <h2 className="font-display text-xl font-bold text-[var(--text)]">MCP Bearer Tokens</h2>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             Connect Cursor, Claude Desktop, or MCP Inspector to{" "}
-            <code className="text-[var(--accent)]">{API_BASE_URL}/mcp</code>. Tokens are stored hashed and shown only once.
+            <code className="text-[var(--plum-text)]">{API_BASE_URL}/mcp</code>. Tokens are stored hashed and shown only once.
           </p>
         </div>
 
-        <div className="flex gap-2">
-          <input
-            type="text"
-            aria-label="Token label"
-            value={tokenLabel}
-            onChange={(e) => setTokenLabel(e.target.value)}
-            placeholder="e.g. cursor-dev"
-            className="flex-1 rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
-          />
+        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+          <div className="flex-1">
+            <label htmlFor="token-label" className="sr-only">Token label</label>
+            <input
+              id="token-label"
+              name="tokenLabel"
+              type="text"
+              value={tokenLabel}
+              onChange={(e) => setTokenLabel(e.target.value)}
+              placeholder="e.g. cursor-desktop"
+              className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+            />
+          </div>
           <button
             type="button"
             onClick={() => void handleCreateToken()}
-            className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white"
+            className="shrink-0 rounded-xl bg-[var(--plum)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--plum-hover)]"
           >
             Generate Token
           </button>
         </div>
 
         {newToken && (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-            <p className="font-semibold text-amber-200">Copy now — shown once:</p>
-            <code className="mt-1 block break-all rounded bg-black/40 p-2 text-amber-100">
+          <div className="rounded-xl border border-[var(--turmeric)]/60 bg-[var(--turmeric-soft)] p-3 text-xs text-[var(--turmeric-text)]">
+            <p className="font-semibold">Copy now — shown once:</p>
+            <code className="mt-1 block break-all rounded bg-[var(--surface)] p-2 text-[var(--text)]">
               {newToken}
             </code>
           </div>
@@ -220,7 +230,7 @@ export default function ProfilePage() {
           {tokens.map((t) => (
             <li key={t.id} className="flex items-center justify-between py-2.5">
               <div>
-                <p className="font-medium text-white">{t.label}</p>
+                <p className="font-semibold text-[var(--text)]">{t.label}</p>
                 <p className="text-[11px] text-[var(--text-muted)]">
                   {t.revokedAt
                     ? "Revoked"
@@ -231,7 +241,7 @@ export default function ProfilePage() {
                 <button
                   type="button"
                   onClick={() => void handleRevoke(t.id)}
-                  className="rounded-lg border border-red-500/40 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-500/10"
+                  className="rounded-lg border border-[var(--chilli)]/50 px-2.5 py-1 text-[11px] font-medium text-[var(--chilli-text)] hover:bg-[var(--chilli-soft)]"
                 >
                   Revoke
                 </button>

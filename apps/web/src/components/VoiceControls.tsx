@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -21,7 +21,7 @@ interface SpeechRecognitionLike {
   start: () => void;
   stop: () => void;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev?: { error?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
@@ -33,11 +33,6 @@ interface VoiceControlsProps {
 const SPOKEN_CONFIRM_RE =
   /^\s*(yes|yeah|yep|haan|haanji|ha|confirm|place it|place the order|order it|kar do)\b/i;
 
-/**
- * Bonus: Web Speech API Voice In/Out with graceful text fallback.
- * Safety rule: a spoken "yes" is NEVER auto-submitted to place_order —
- * it is displayed in an on-screen review banner for human confirmation first.
- */
 export function VoiceControls({
   onTranscriptReady,
   lastAssistantReply,
@@ -46,6 +41,7 @@ export function VoiceControls({
   const [listening, setListening] = useState(false);
   const [pendingSpokenYes, setPendingSpokenYes] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const userInitiatedRef = useRef(false);
 
   useEffect(() => {
     const win = window as unknown as {
@@ -57,6 +53,7 @@ export function VoiceControls({
 
   const startListening = () => {
     setVoiceError(null);
+    userInitiatedRef.current = true;
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
@@ -76,17 +73,23 @@ export function VoiceControls({
       const transcript = ev.results[0]?.[0]?.transcript?.trim() ?? "";
       if (!transcript) return;
       if (SPOKEN_CONFIRM_RE.test(transcript)) {
-        // Hold spoken confirmations on screen before sending!
         setPendingSpokenYes(transcript);
       } else {
         onTranscriptReady(transcript);
       }
     };
-    rec.onerror = () => {
-      setVoiceError("Could not capture speech — you can type instead.");
+    rec.onerror = (ev) => {
+      // Only show a voice error if the user explicitly clicked the Mic button
+      if (userInitiatedRef.current && ev?.error !== "aborted") {
+        setVoiceError("Could not capture speech — you can type instead.");
+      }
       setListening(false);
+      userInitiatedRef.current = false;
     };
-    rec.onend = () => setListening(false);
+    rec.onend = () => {
+      setListening(false);
+      userInitiatedRef.current = false;
+    };
     rec.start();
   };
 
@@ -102,8 +105,8 @@ export function VoiceControls({
 
   if (!supported) {
     return (
-      <span className="text-[10px] text-neutral-500">
-        Voice fallback: text mode
+      <span className="text-[11px] text-[var(--text-muted)]">
+        Text mode
       </span>
     );
   }
@@ -115,10 +118,10 @@ export function VoiceControls({
         onClick={startListening}
         disabled={listening}
         aria-label="Speak order request"
-        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
           listening
-            ? "border-[var(--accent)] bg-[var(--accent)]/20 text-[var(--accent)]"
-            : "border-[var(--border)] bg-[var(--surface-elevated)] text-neutral-200 hover:border-[var(--accent)]"
+            ? "border-[var(--plum)] bg-[var(--plum-soft)] text-[var(--plum-text)]"
+            : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--plum-text)]"
         }`}
       >
         {listening ? "Listening…" : "Mic"}
@@ -128,17 +131,17 @@ export function VoiceControls({
           type="button"
           onClick={speakLastReply}
           aria-label="Read last reply aloud"
-          className="rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 py-1.5 text-xs text-neutral-300 hover:text-white"
+          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
         >
           Speak reply
         </button>
       )}
-      {voiceError && <span className="text-[10px] text-amber-400">{voiceError}</span>}
+      {voiceError && <span className="text-[11px] text-[var(--turmeric-text)]">{voiceError}</span>}
       {pendingSpokenYes && (
         <div
           role="dialog"
           aria-label="Review spoken confirmation"
-          className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+          className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-[var(--turmeric)]/60 bg-[var(--turmeric-soft)] px-3 py-2 text-xs text-[var(--turmeric-text)]"
         >
           <span>
             Heard: <strong>&ldquo;{pendingSpokenYes}&rdquo;</strong> — confirm on screen before ordering:
@@ -149,14 +152,14 @@ export function VoiceControls({
               onTranscriptReady(pendingSpokenYes);
               setPendingSpokenYes(null);
             }}
-            className="rounded bg-[var(--safe)] px-2.5 py-1 font-semibold text-neutral-950"
+            className="rounded-md bg-[var(--leaf)] px-2.5 py-1 font-semibold text-white"
           >
             Approve Transcript
           </button>
           <button
             type="button"
             onClick={() => setPendingSpokenYes(null)}
-            className="rounded border border-neutral-600 px-2 py-1 text-neutral-200"
+            className="rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[var(--text)]"
           >
             Discard
           </button>

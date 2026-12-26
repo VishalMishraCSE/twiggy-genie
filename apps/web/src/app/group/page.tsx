@@ -45,7 +45,7 @@ export default function GroupLauncherPage() {
   return (
     <div className="mx-auto max-w-lg py-10">
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-        <h1 className="text-xl font-bold text-white">Start a Safe Group Order</h1>
+        <h1 className="text-xl font-bold text-[var(--text)]">Start a Safe Group Order</h1>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           Guests join via an expiring share link (no account needed). Every item is checked against{" "}
           <strong>the person it is for</strong>, split exactly to the paisa including fees, and guest
@@ -54,16 +54,16 @@ export default function GroupLauncherPage() {
 
         <div className="mt-5 space-y-4">
           <div>
-            <label htmlFor="g-title" className="block text-xs text-neutral-300">Group name</label>
+            <label htmlFor="g-title" className="block text-xs text-[var(--text-muted)]">Group name</label>
             <input
               id="g-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
           <div>
-            <label htmlFor="g-ttl" className="block text-xs text-neutral-300">Link expires in (minutes)</label>
+            <label htmlFor="g-ttl" className="block text-xs text-[var(--text-muted)]">Link expires in (minutes)</label>
             <input
               id="g-ttl"
               type="number"
@@ -71,10 +71,10 @@ export default function GroupLauncherPage() {
               max={240}
               value={minutes}
               onChange={(e) => setMinutes(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#0f1115] px-3 py-2 text-sm text-white"
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
             />
           </div>
-          {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+          {error && <p role="alert" className="text-xs text-[var(--chilli-text)]">{error}</p>}
           <button
             type="button"
             disabled={busy}

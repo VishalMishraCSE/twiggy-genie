@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { DietBadge } from "@/components/ChatCards";
 import { ApiClientError, apiFetch, formatRupees } from "@/lib/api";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
@@ -66,6 +67,7 @@ export default function BrowsePage() {
     checks: Array<{ rule: string; passed: boolean; message: string }>;
     disclaimer: string;
   } | null>(null);
+  const menuSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (user && !city) setCity(user.city);
@@ -97,26 +99,30 @@ export default function BrowsePage() {
       `/api/restaurants/${id}/menu`,
     );
     setDishes(res.dishes);
+    // On mobile, bring the opened menu directly into view so users don't hunt below 18 cards
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      requestAnimationFrame(() => {
+        menuSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
   };
 
-  const addDish = async (dishId: string, replaceCart = false) => {
+  const addDish = async (dishId: string, dishName: string, replaceCart = false) => {
     setStatusMsg(null);
     try {
       await apiFetch("/api/cart/items", {
         method: "POST",
         body: JSON.stringify({ dishId, quantity: 1, replaceCart }),
       });
-      setStatusMsg(`Added ${dishId} to your cart. Open Genie Chat to preview & confirm.`);
+      setStatusMsg(`Added ${dishName} to your ticket. Open Genie to preview & confirm.`);
     } catch (err) {
       if (err instanceof ApiClientError && err.code === "CART_RESTAURANT_CONFLICT") {
-        if (window.confirm(`${err.message}\n\nReplace your existing cart with this restaurant?`)) {
-          await addDish(dishId, true);
+        if (window.confirm(`${err.message}\n\nReplace your existing ticket with this restaurant?`)) {
+          await addDish(dishId, dishName, true);
         }
         return;
       }
-      setStatusMsg(
-        err instanceof ApiClientError ? `${err.code}: ${err.message}` : "Failed to add dish.",
-      );
+      setStatusMsg(err instanceof ApiClientError ? err.message : "Failed to add dish.");
     }
   };
 
@@ -124,7 +130,7 @@ export default function BrowsePage() {
   if (!user) {
     return (
       <div className="py-16 text-center text-sm text-[var(--text-muted)]">
-        Please <Link href="/login" className="text-[var(--accent)] underline">log in</Link> to browse menus personalized for your diet & allergens.
+        Please <Link href="/login" className="font-semibold text-[var(--plum-text)] underline">log in</Link> to browse menus personalized for your diet &amp; allergens.
       </div>
     );
   }
@@ -133,39 +139,42 @@ export default function BrowsePage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <div>
-          <label htmlFor="b-city" className="block text-[11px] text-[var(--text-muted)]">City</label>
+          <label htmlFor="b-city" className="block text-[11px] font-medium text-[var(--text-muted)]">City</label>
           <select
             id="b-city"
+            name="city"
             value={city}
             onChange={(e) => setCity(e.target.value)}
-            className="mt-1 rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-1.5 text-xs text-white"
+            className="mt-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs text-[var(--text)]"
           >
             {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
         <div>
-          <label htmlFor="b-cuisine" className="block text-[11px] text-[var(--text-muted)]">Cuisine</label>
+          <label htmlFor="b-cuisine" className="block text-[11px] font-medium text-[var(--text-muted)]">Cuisine</label>
           <select
             id="b-cuisine"
+            name="cuisine"
             value={cuisine}
             onChange={(e) => setCuisine(e.target.value)}
-            className="mt-1 rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-1.5 text-xs text-white"
+            className="mt-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs text-[var(--text)]"
           >
             {CUISINES.map((c) => <option key={c || "all"} value={c}>{c || "All cuisines"}</option>)}
           </select>
         </div>
         <div>
-          <label htmlFor="b-price" className="block text-[11px] text-[var(--text-muted)]">Max ₹/dish</label>
+          <label htmlFor="b-price" className="block text-[11px] font-medium text-[var(--text-muted)]">Max ₹/dish</label>
           <input
             id="b-price"
+            name="maxPrice"
             type="number"
             placeholder="e.g. 300"
             value={maxPrice}
             onChange={(e) => setMaxPrice(e.target.value)}
-            className="mt-1 w-24 rounded-lg border border-[var(--border)] bg-[#0f1115] px-3 py-1.5 text-xs text-white"
+            className="mt-1 w-24 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs tabular-nums text-[var(--text)]"
           />
         </div>
-        <label className="flex cursor-pointer items-center gap-2 pb-1.5 text-xs text-neutral-300">
+        <label className="flex cursor-pointer items-center gap-2 pb-1.5 text-xs font-medium text-[var(--text)]">
           <input
             type="checkbox"
             checked={vegOnly}
@@ -176,12 +185,16 @@ export default function BrowsePage() {
       </div>
 
       {statusMsg && (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-4 py-2 text-xs text-white">
-          {statusMsg}
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--leaf)]/40 bg-[var(--leaf-soft)] px-4 py-2.5 text-xs font-medium text-[var(--leaf-text)]"
+        >
+          <span>{statusMsg}</span>
+          <Link href="/" className="font-semibold underline">Open Ticket</Link>
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_1.1fr]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_1.15fr]">
         <div className="space-y-2.5">
           {restaurants.length === 0 ? (
             <p className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-xs text-[var(--text-muted)]">
@@ -195,20 +208,20 @@ export default function BrowsePage() {
                 onClick={() => void openMenu(r.id, r.name)}
                 className={`flex w-full items-center justify-between rounded-xl border p-4 text-left transition ${
                   selectedId === r.id
-                    ? "border-[var(--accent)] bg-[var(--surface-elevated)]"
-                    : "border-[var(--border)] bg-[var(--surface)] hover:border-neutral-500"
+                    ? "border-[var(--plum)] bg-[var(--plum-soft)]"
+                    : "border-[var(--border)] bg-[var(--surface)] hover:border-[var(--plum-text)]"
                 }`}
               >
                 <div>
-                  <p className="text-sm font-semibold text-white">{r.name}</p>
+                  <p className="font-display text-sm font-bold text-[var(--text)]">{r.name}</p>
                   <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                     {r.cuisine} · {r.openHours} IST · ★ {r.rating}
                   </p>
                 </div>
-                <div className="text-right text-xs">
-                  <p className="font-medium text-white">~{r.estimatedEtaMinutes} min</p>
-                  <p className="text-[11px] text-[var(--safe)]">
-                    {r.safeDishCount} safe · from {formatRupees(r.minSafePricePaise)}
+                <div className="text-right tabular-nums text-xs">
+                  <p className="font-semibold text-[var(--text)]">~{r.estimatedEtaMinutes} min</p>
+                  <p className="text-[11px] font-medium text-[var(--leaf-text)]">
+                    {r.safeDishCount} matching · from {formatRupees(r.minSafePricePaise)}
                   </p>
                 </div>
               </button>
@@ -216,26 +229,35 @@ export default function BrowsePage() {
           )}
         </div>
 
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <h2 className="text-sm font-semibold text-white">
-            {selectedId ? `${menuName} (${selectedId})` : "Select a restaurant to view menu"}
+        <div
+          ref={menuSectionRef}
+          className="scroll-mt-24 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
+        >
+          <h2 className="font-display text-base font-bold text-[var(--text)]">
+            {selectedId ? menuName : "Select a restaurant to view menu"}
           </h2>
-          <p className="mt-0.5 text-[11px] text-neutral-500">
-            Based on the restaurant&apos;s listed ingredients; cross-contamination cannot be ruled out.
+          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+            Uses the restaurant&apos;s listed ingredients; cross-contamination can&apos;t be ruled out.
           </p>
 
-          <ul className="mt-3 max-h-[60vh] divide-y divide-[var(--border)] overflow-y-auto">
+          {/* No clipped inner scroll on mobile; scrollable sticky panel on desktop */}
+          <ul className="mt-3 divide-y divide-[var(--border)] lg:max-h-[65vh] lg:overflow-y-auto">
             {dishes.map((d) => (
-              <li key={d.id} className="flex items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-white">{d.name}</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    {formatRupees(d.pricePaise)} · {d.vegType}
-                    {d.jainFriendly ? " · Jain" : ""} · Spice {d.spiceLevel}/5 · ~{d.etaMinutes} min
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-3 sm:flex-nowrap">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <DietBadge vegType={d.vegType} jainFriendly={d.jainFriendly} />
+                    <span className="tabular-nums text-sm font-bold text-[var(--text)]">
+                      {formatRupees(d.pricePaise)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm font-semibold text-[var(--text)]">{d.name}</p>
+                  <p className="tabular-nums text-xs text-[var(--text-muted)]">
+                    {d.spiceLevel > 0 ? `Spice ${d.spiceLevel}/5` : "Mild"} · ~{d.etaMinutes} min
                   </p>
                   {!d.safety.allowed && (
-                    <p className="mt-0.5 text-[11px] text-red-400">
-                      Blocked ({d.safety.code}): {d.safety.blockingReasons.join(" ")}
+                    <p className="mt-1 text-[11px] font-medium text-[var(--chilli-text)]">
+                      Blocked: {d.safety.blockingReasons.join(" ")}
                     </p>
                   )}
                 </div>
@@ -251,15 +273,15 @@ export default function BrowsePage() {
                       }>(`/api/dishes/${d.id}/why-not`);
                       setWhyNot(res);
                     }}
-                    className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500"
+                    className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] hover:border-[var(--plum-text)]"
                   >
                     Why?
                   </button>
                   <button
                     type="button"
                     disabled={!d.safety.allowed}
-                    onClick={() => void addDish(d.id)}
-                    className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500"
+                    onClick={() => void addDish(d.id, d.name)}
+                    className="rounded-lg bg-[var(--plum)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--plum-hover)] disabled:cursor-not-allowed disabled:bg-[var(--surface-elevated)] disabled:text-[var(--text-muted)]"
                   >
                     {d.safety.allowed ? "Add" : "Blocked"}
                   </button>
@@ -273,28 +295,38 @@ export default function BrowsePage() {
       {whyNot && (
         <div
           role="dialog"
+          aria-modal="true"
           aria-label="Safety receipt details"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 text-xs">
             <div className="flex items-start justify-between">
-              <h3 className="text-sm font-bold text-white">Safety Receipt: {whyNot.dishName}</h3>
-              <button type="button" onClick={() => setWhyNot(null)} className="text-neutral-400 hover:text-white">✕</button>
+              <h3 className="font-display text-base font-bold text-[var(--text)]">
+                Diet &amp; Allergen Receipt: {whyNot.dishName}
+              </h3>
+              <button
+                type="button"
+                aria-label="Close safety receipt"
+                onClick={() => setWhyNot(null)}
+                className="rounded px-2 py-0.5 text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                ✕
+              </button>
             </div>
             <ul className="mt-3 space-y-2">
               {whyNot.checks.map((c) => (
-                <li key={c.rule} className="flex items-start gap-2 rounded-lg bg-[#0f1115] p-2">
-                  <span className={c.passed ? "text-emerald-400" : "text-red-400"}>
+                <li key={c.rule} className="flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                  <span className={c.passed ? "font-bold text-[var(--leaf-text)]" : "font-bold text-[var(--chilli-text)]"}>
                     {c.passed ? "✓" : "✕"}
                   </span>
                   <span>
-                    <strong className="uppercase text-neutral-300">{c.rule}:</strong>{" "}
-                    <span className="text-neutral-200">{c.message}</span>
+                    <strong className="uppercase text-[var(--text)]">{c.rule}:</strong>{" "}
+                    <span className="text-[var(--text-muted)]">{c.message}</span>
                   </span>
                 </li>
               ))}
             </ul>
-            <p className="mt-3 text-[10px] text-neutral-500">{whyNot.disclaimer}</p>
+            <p className="mt-3 text-[11px] text-[var(--text-muted)]">{whyNot.disclaimer}</p>
           </div>
         </div>
       )}
