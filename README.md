@@ -2,7 +2,7 @@
 
 AI-powered food ordering platform with a Commerce API, stateless Streamable HTTP MCP server (`/mcp`), and Genie — a guardrail-enforced ordering agent that operates exclusively over `/mcp`.
 
-> Status: **Phase 1 in progress** (Foundation, `packages/core` guardrails, Drizzle schema & seed). Live URLs, MCP client configs, and eval tables will be populated as phases complete.
+> Status: **Phase 2 complete** (Core guardrails, Drizzle schema/seed, Fastify REST API, simulator, stateless `/mcp` v2 + 2025-era compatibility). Genie agent & Next.js web app come in Phase 3.
 
 ## Repository Layout
 
@@ -47,25 +47,74 @@ curl -X POST http://localhost:4000/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
-Returns `{"token":"..."}` usable as `Authorization: Bearer <token>` against `/mcp`. *(Endpoint wired in Phase 2.)*
+Returns `{"token":"..."}` usable as `Authorization: Bearer <token>` against `/mcp`.
+
+## Connecting External MCP Clients (`/mcp`)
+
+The MCP endpoint uses stateless Streamable HTTP (`@modelcontextprotocol/server@2.6.0`, spec `2026-07-28`) with stateless 2025-era compatibility (`legacy: "stateless"`).
+
+### MCP Inspector
+```bash
+npx @modelcontextprotocol/inspector
+```
+- Transport: **Streamable HTTP**
+- URL: `http://localhost:4000/mcp` (or `<SERVER_URL>/mcp`)
+- Header: `Authorization: Bearer <your-token>`
+
+### Cursor (`.cursor/mcp.json`)
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "http://localhost:4000/mcp",
+      "headers": {
+        "Authorization": "Bearer <your-token>"
+      }
+    }
+  }
+}
+```
+
+### Claude Desktop (`claude_desktop_config.json` via `mcp-remote`)
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "http://localhost:4000/mcp",
+        "--header",
+        "Authorization:${TWIGGY_AUTH_HEADER}"
+      ],
+      "env": {
+        "TWIGGY_AUTH_HEADER": "Bearer <your-token>"
+      }
+    }
+  }
+}
+```
+
+> Note: On a remote MCP server, `acknowledgeHighValue: true` enforces a two-step tool protocol for orders strictly above ₹2,000, and our own Genie web UI enforces two distinct human confirmations in code. However, a server cannot cryptographically prove that a third-party MCP client actually prompted its human user.
 
 ## Feature Status
 
 | ID | Feature | Status | How to Try |
 | --- | --- | --- | --- |
-| M1 | Auth, profile, MCP tokens, `/api/eval/token` | not built (Phase 2) | — |
-| M2 | Commerce API, ETA, IST hours, simulator | not built (Phase 2) | Core math in `packages/core` |
-| M3 | MCP server (`/mcp`, 10 tools, confirmations) | not built (Phase 2) | — |
+| M1 | Auth, profile, MCP tokens, `/api/eval/token` | working (API + tests) | `apps/server/tests/security-isolation.test.ts` (UI in Phase 3) |
+| M2 | Commerce API, ETA, IST hours, simulator | working (API + tests) | `apps/server/tests/commerce-simulator.test.ts` |
+| M3 | MCP server (`/mcp`, 10 tools, confirmations) | working (API + tests) | `apps/server/tests/contract.test.ts`, `mcp-adversarial.test.ts` |
 | M4 | Genie agent (MCP-client-only, FSM gate) | not built (Phase 3) | — |
-| M5 | Guardrails in code (`checkDish`, fail-closed) | partial (core complete in Phase 1) | `pnpm --filter @twiggy/core test` |
+| M5 | Guardrails in code (`checkDish`, fail-closed) | working (core + MCP + adversarial tests) | `packages/core/tests/guardrails.test.ts`, `apps/server/tests/mcp-adversarial.test.ts` |
 | M6 | Evals (`pnpm eval`, 40 intents + held-out) | not built (Phase 4) | — |
 | G1 | Streaming + tool-call trace + live cart | not built (Phase 3) | — |
 | G2 | Preference memory | not built (Phase 5) | — |
-| G3 | Live order tracking (SSE + reconnect) | not built (Phase 5) | — |
+| G3 | Live order tracking (SSE + reconnect) | partial (backend SSE endpoint + isolation test ready; UI in Phase 5) | `GET /api/orders/:id/events` |
 | S1 | Safe Group Order | not built (Phase 5) | — |
 | S2 | Meal Solver | not built (Phase 5) | — |
 | S3 | Safety Receipt | not built (Phase 5) | — |
-| S4 | Late Order Rescue | not built (Phase 5) | — |
+| S4 | Late Order Rescue | partial (backend `demo-delay` endpoint; Genie rescue UX in Phase 5) | `POST /api/orders/:id/demo-delay` |
 | Bonus | Hinglish, Voice, Time/Weather suggestions | not built (Phase 5) | — |
 
 ## AI Usage Log
@@ -76,3 +125,4 @@ Updated every phase. *The "What I reviewed or changed" column is intentionally l
 | --- | --- | --- | --- |
 | Phase 0 | Antigravity (Gemini) | Dataset audit (`twiggy_genie_v1`), prompt-vs-brief discrepancies, `.agents/rules/project.md`, implementation plan & requirement matrix | |
 | Phase 1 | Antigravity (Gemini) | Monorepo scaffold, CI + gitleaks config, `docs/*`, `packages/core` domain/guardrails + unit tests, Drizzle schema/migrations/seed + seed tests | |
+| Phase 2 | Antigravity (Gemini) | Fastify server, auth/CSRF/tokens, `/api/eval/token`, commerce API, persisted simulator, SSE endpoint, stateless `/mcp` v2 (10 tools + 2025 fallback), contract/isolation/commerce/adversarial tests | |
