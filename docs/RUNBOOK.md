@@ -32,7 +32,7 @@
 Optional AI fallback secret on `twiggy-genie-api`:
 - Set `GEMINI_API_KEY` in **Cloudflare Dashboard → Workers & Pages → `twiggy-genie-api` → Settings → Variables and Secrets** (or `npx wrangler secret put GEMINI_API_KEY --name twiggy-genie-api`).
 - Existing required secrets: `COOKIE_SECRET`, `CSRF_SECRET` (already set as encrypted Worker secrets).
-- `GEMINI_MODEL` defaults to `gemini-2.5-flash` (plain-text var in `apps/worker/cloudflare.config.ts`).
+- `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite` (plain-text var in `apps/worker/cloudflare.config.ts`; replaces deprecated `gemini-2.5-flash`).
 
 ## Health Endpoints
 

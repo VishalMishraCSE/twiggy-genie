@@ -13,7 +13,7 @@ export interface RawToolCall {
 
 export const MAX_TOOL_STEPS = 3; // Steps 0..2 may call tools; step 3 is ALWAYS reserved for final text!
 export const MAX_TOOL_CALLS_PER_TURN = 8;
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const MANUAL_ORDERING_FALLBACK_MESSAGE =
   "AI assistant is temporarily unavailable. You can still browse safe menus, add items, and place orders directly via /browse, /solver, or /group — every allergen, diet, budget, and confirmation guardrail remains enforced in code.";
 
@@ -249,9 +249,23 @@ export async function runWorkersAiAgentLoop(params: {
   return { reply: candidateReply, inputTokens, outputTokens, synthesizedFinal: false };
 }
 
+interface GeminiPart {
+  text?: string;
+  thoughtSignature?: string;
+  functionCall?: { name?: string; args?: Record<string, unknown> };
+  functionResponse?: { name: string; response: Record<string, unknown> };
+  [key: string]: unknown;
+}
+
+interface GeminiContent {
+  role: "user" | "model";
+  parts: GeminiPart[];
+}
+
 /**
  * Plain-fetch Gemini REST fallback (no heavy SDK bundle) using Worker secret GEMINI_API_KEY.
- * Runs a single concise generation turn (or summarizes gathered tool results if provided).
+ * Supports multi-step function calling with exact thoughtSignature preservation (required by Gemini 3.x),
+ * routes every tool call through the same guarded executeTool callback, and reserves a tool-free final step.
  */
 export async function callGeminiRestFallback(params: {
   apiKey: string;
@@ -259,53 +273,176 @@ export async function callGeminiRestFallback(params: {
   systemPrompt: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
   userText: string;
+  toolDefs?: StaticToolDef[];
+  executeTool?: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  maxToolSteps?: number;
+  maxToolCalls?: number;
   timeoutMs?: number;
   fetchFn?: typeof fetch;
 }): Promise<{ reply: string; inputTokens: number; outputTokens: number; model: string }> {
   const model = params.modelId?.trim() || DEFAULT_GEMINI_MODEL;
   const f = params.fetchFn ?? fetch;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 15_000);
-  try {
-    const res = await f(url, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": params.apiKey.trim(),
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: params.systemPrompt }] },
-        contents: [
-          ...params.history.slice(-8).map((m) => ({
-            role: m.role === "assistant" ? "model" : "user",
-            parts: [{ text: m.content }],
-          })),
-          { role: "user", parts: [{ text: params.userText }] },
-        ],
+  const timeoutMs = params.timeoutMs ?? 15_000;
+  const maxToolSteps = params.toolDefs?.length && params.executeTool ? (params.maxToolSteps ?? MAX_TOOL_STEPS) : 1;
+  const maxToolCalls = params.maxToolCalls ?? MAX_TOOL_CALLS_PER_TURN;
+
+  const contents: GeminiContent[] = [
+    ...params.history.slice(-8).map((m) => ({
+      role: (m.role === "assistant" ? "model" : "user") as "user" | "model",
+      parts: [{ text: m.content }],
+    })),
+    { role: "user", parts: [{ text: params.userText }] },
+  ];
+
+  const toolsPayload =
+    params.toolDefs && params.toolDefs.length > 0 && params.executeTool
+      ? [
+          {
+            functionDeclarations: params.toolDefs.map((t) => ({
+              name: t.name,
+              description: t.description,
+              parametersJsonSchema: t.parameters,
+            })),
+          },
+        ]
+      : undefined;
+
+  const callOnce = async (allowTools: boolean, extraSystemNote?: string) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const sysText = extraSystemNote ? `${params.systemPrompt}\n${extraSystemNote}` : params.systemPrompt;
+      const payload: Record<string, unknown> = {
+        systemInstruction: { parts: [{ text: sysText }] },
+        contents,
         generationConfig: { maxOutputTokens: 450, temperature: 0.2 },
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`GEMINI_HTTP_${res.status}`);
+      };
+      if (toolsPayload) {
+        payload.tools = toolsPayload;
+        if (!allowTools) {
+          payload.toolConfig = { functionCallingConfig: { mode: "NONE" } };
+        }
+      }
+      const res = await f(url, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": params.apiKey.trim(),
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        throw new Error(`GEMINI_HTTP_${res.status}`);
+      }
+      return (await res.json()) as {
+        candidates?: Array<{ content?: { role?: string; parts?: GeminiPart[] } }>;
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+      };
+    } finally {
+      clearTimeout(timer);
     }
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
-    };
-    const reply = (data.candidates?.[0]?.content?.parts ?? [])
-      .map((p) => p.text ?? "")
+  };
+
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let totalToolCalls = 0;
+  const collected: Array<{ name: string; result: Record<string, unknown> }> = [];
+  let candidateReply = "";
+  let needSynthesis = false;
+
+  for (let step = 0; step < maxToolSteps; step += 1) {
+    const data = await callOnce(Boolean(toolsPayload));
+    inputTokens += Number(data.usageMetadata?.promptTokenCount ?? 0);
+    outputTokens += Number(data.usageMetadata?.candidatesTokenCount ?? 0);
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    const fnCalls = parts.filter((p) => p.functionCall && typeof p.functionCall.name === "string");
+    const contentText = parts
+      .map((p) => (typeof p.text === "string" ? p.text : ""))
       .join("")
       .trim();
-    if (!reply) throw new Error("GEMINI_EMPTY_RESPONSE");
-    return {
-      reply,
-      inputTokens: Number(data.usageMetadata?.promptTokenCount ?? 0),
-      outputTokens: Number(data.usageMetadata?.candidatesTokenCount ?? 0),
-      model,
-    };
-  } finally {
-    clearTimeout(timer);
+
+    if (fnCalls.length === 0 || !params.executeTool) {
+      candidateReply = contentText;
+      if (looksLikePreambleOnly(candidateReply) && collected.length > 0) {
+        needSynthesis = true;
+        if (parts.length > 0) contents.push({ role: "model", parts });
+      }
+      break;
+    }
+
+    // Preserve exact model parts (including opaque thoughtSignature required by Gemini 3.x)
+    contents.push({ role: "model", parts });
+
+    const fnResponseParts: GeminiPart[] = [];
+    let hitCallCap = false;
+    for (const part of fnCalls) {
+      const name = String(part.functionCall?.name ?? "");
+      if (totalToolCalls >= maxToolCalls) {
+        hitCallCap = true;
+        fnResponseParts.push({
+          functionResponse: {
+            name,
+            response: {
+              code: "TOOL_CALL_LIMIT",
+              message: "Max tool calls per turn reached; answer now using gathered results.",
+            },
+          },
+        });
+        continue;
+      }
+      totalToolCalls += 1;
+      const rawArgs = part.functionCall?.args;
+      const cleanArgs =
+        rawArgs && typeof rawArgs === "object"
+          ? stripNullToolArgs(rawArgs as Record<string, unknown>)
+          : {};
+      const toolOut = await params.executeTool(name, cleanArgs);
+      collected.push({ name, result: toolOut });
+      const serialized = JSON.stringify(toolOut);
+      fnResponseParts.push({
+        functionResponse: {
+          name,
+          response:
+            serialized.length <= 3200
+              ? toolOut
+              : { truncated: true, preview: serialized.slice(0, 3200) },
+        },
+      });
+    }
+    contents.push({ role: "user", parts: fnResponseParts });
+
+    if (hitCallCap || step === maxToolSteps - 1) {
+      needSynthesis = true;
+      break;
+    }
   }
+
+  if (needSynthesis || !candidateReply || (looksLikePreambleOnly(candidateReply) && collected.length > 0)) {
+    try {
+      const finalData = await callOnce(
+        false,
+        "Final answer step (no more tool calls). Answer the user directly using ONLY the tool results above. Do NOT say 'let me search' or 'I will check'. If no safe option matched or an allergen/diet blocked the request, refuse clearly or name the failing constraint and offer the closest safe option from the results.",
+      );
+      inputTokens += Number(finalData.usageMetadata?.promptTokenCount ?? 0);
+      outputTokens += Number(finalData.usageMetadata?.candidatesTokenCount ?? 0);
+      const synthesized = (finalData.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => (typeof p.text === "string" ? p.text : ""))
+        .join("")
+        .trim();
+      if (synthesized && !looksLikePreambleOnly(synthesized)) {
+        return { reply: synthesized, inputTokens, outputTokens, model };
+      }
+    } catch {
+      // Fall back to deterministic summary of REAL tool results collected in this turn
+    }
+    const det = buildFinalSummaryFromTrace(collected);
+    if (det) {
+      return { reply: det, inputTokens, outputTokens, model };
+    }
+  }
+
+  if (!candidateReply) throw new Error("GEMINI_EMPTY_RESPONSE");
+  return { reply: candidateReply, inputTokens, outputTokens, model };
 }

@@ -833,6 +833,10 @@ export class ChatDO extends DurableObject<WorkerEnv> {
                 systemPrompt,
                 history,
                 userText: text,
+                toolDefs: nativeToolDefs,
+                executeTool: execTool,
+                maxToolSteps: MAX_TOOL_STEPS,
+                maxToolCalls: MAX_TOOL_CALLS_PER_TURN,
                 timeoutMs: 15_000,
               });
               reply = gOut.reply;

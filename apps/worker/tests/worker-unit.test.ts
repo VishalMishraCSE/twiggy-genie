@@ -100,7 +100,7 @@ describe("apps/worker agent-loop (final synthesis, preamble recovery, timeout, G
     };
     const out = await callGeminiRestFallback({
       apiKey: "dummy-key",
-      modelId: "gemini-2.5-flash",
+      modelId: "gemini-3.5-flash-lite",
       systemPrompt: "sys",
       history: [],
       userText: "hello",
@@ -109,6 +109,76 @@ describe("apps/worker agent-loop (final synthesis, preamble recovery, timeout, G
     expect(out.reply).toBe("Gemini safe reply");
     expect(out.inputTokens).toBe(40);
     expect(MANUAL_ORDERING_FALLBACK_MESSAGE).toContain("/browse");
+  });
+
+  it("supports multi-step Gemini tool calling, preserves thoughtSignature, and enforces final tool-free step", async () => {
+    const seenBodies: Array<Record<string, unknown>> = [];
+    let turn = 0;
+    const fakeFetch: typeof fetch = async (url, init) => {
+      expect(String(url)).toContain("gemini-3.5-flash-lite:generateContent");
+      seenBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      turn += 1;
+      if (turn === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  role: "model",
+                  parts: [
+                    {
+                      functionCall: { name: "search_restaurants", args: { city: "Bengaluru", maxPriceRupees: 300, minSpiceLevel: null } },
+                      thoughtSignature: "sig_opaque_123",
+                    },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 15 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: "Found Chaat Hub 1 (₹223) matching your constraints." }],
+              },
+            },
+          ],
+          usageMetadata: { promptTokenCount: 80, candidatesTokenCount: 18 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    let toolArgs: Record<string, unknown> = {};
+    const out = await callGeminiRestFallback({
+      apiKey: "dummy-key",
+      modelId: "gemini-3.5-flash-lite",
+      systemPrompt: "sys",
+      history: [],
+      userText: "spicy veg under 300",
+      toolDefs: [{ name: "search_restaurants", description: "search", parameters: { type: "object" } }],
+      executeTool: async (name, args) => {
+        expect(name).toBe("search_restaurants");
+        toolArgs = args;
+        return { restaurants: [{ id: "R001", name: "Chaat Hub 1" }] };
+      },
+      fetchFn: fakeFetch,
+    });
+    expect(out.reply).toContain("Chaat Hub 1");
+    expect(out.inputTokens).toBe(130);
+    expect(out.outputTokens).toBe(33);
+    expect(toolArgs).toEqual({ city: "Bengaluru", maxPriceRupees: 300 });
+    const step2Contents = seenBodies[1]?.contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+    const modelTurn = step2Contents.find((c) => c.role === "model");
+    const fnRespTurn = step2Contents.find((c) => c.role === "user" && c.parts.some((p) => "functionResponse" in p));
+    expect(modelTurn?.parts[0]?.thoughtSignature).toBe("sig_opaque_123");
+    expect(fnRespTurn).toBeDefined();
   });
 
   it("strips null tool args and sends string content on assistant tool-call turns (Llama 3.3 compat)", async () => {
