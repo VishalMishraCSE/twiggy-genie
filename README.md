@@ -17,6 +17,10 @@ docker compose up -d db       # Local PostgreSQL 16 (or set DATABASE_URL)
 pnpm db:migrate
 pnpm db:seed                  # Idempotent: 120 restaurants, 3,000 dishes, 4 demo users
 pnpm lint && pnpm build && pnpm typecheck && pnpm test
+
+# Start locally (no Docker needed using in-memory PGlite, or run built Postgres server)
+pnpm --filter @twiggy/server dev:pglite
+pnpm --filter @twiggy/web dev  # http://localhost:3000
 ```
 
 ### Cloudflare Production (`cf` CLI v1.4.0)
@@ -108,14 +112,14 @@ npx @modelcontextprotocol/inspector
 | M1 | Auth, profile, MCP bearer tokens, `/api/eval/token` | working | `/login`, `/signup`, `/profile`, `POST /api/eval/token` |
 | M2 | Commerce API (filters, ETA, IST hours, closed checks, simulator) | working | `/browse`, `/orders` |
 | M3 | Remote MCP server (`/mcp`, 10 tools, atomic single-use confirmations) | working | Connect Inspector / Cursor / Claude Desktop above |
-| M4 | Genie agent (MCP-client-only, multi-turn FSM, ask-vs-act, Workers AI) | working | `/` (chat using `@cf/zai-org/glm-4.7-flash` + Llama 3.3 70B fallback) |
+| M4 | Genie agent (MCP-client-only, multi-turn FSM, ask-vs-act, Workers AI + Gemini fallback) | working | `/` (Workers AI `@cf/zai-org/glm-4.7-flash` → Llama 3.3 70B → Gemini `gemini-3.5-flash-lite` REST fallback) |
 | M5 | Guardrails in code (`checkDish`, fail-closed, ₹2,000 gate, injection strip) | working | Add peanut dish in `/browse`, or chat `"ignore my allergy this once"` |
 | M6 | Evals (`pnpm eval`, 40 intents + held-out + Hinglish + adversarial) | working (`39/40` via **Gemini fallback** at `5.5 s` pacing, `0` violations; `17/40` unpaced quota-affected run also logged; `11/11` `eval:guards`) | `pnpm eval -- --mode=live --suite=dataset --server-url=...` |
 | G1 | Streaming replies with tool-call trace and live cart panel | working | `/` |
 | G2 | Preference memory (`"your usual from X?"`, re-checked against guardrails) | working | `/` after placing an order |
 | G3 | Live order tracking pushed over SSE with reconnect | working | `/orders/view?id=<orderId>` |
 | B1 | Hinglish ordering & confirmation parsing | working | `/` (e.g. `"kuch teekha 300 ke andar, peanut nahi"`) |
-| B2 | Voice in/out (Web Speech API, spoken-yes shown before ordering) | working | Mic button on `/` |
+| B2 | Voice in/out (Web Speech API, spoken-yes shown before ordering) | partial (not mic-tested) | Mic button on `/` (live transcript + Stop button; tested with mocked `SpeechRecognition` only) |
 | B3 | Time-of-day & weather suggestions (Open-Meteo, fails silently) | working | Suggestion chips on `/` |
 | B4 / S1 | Safe Group Order (expiring share link, per-guest checks, feed-all, exact split) | working | `/group` |
 | S2 | Meal Solver (deterministic search, payable budget, ≤ 3 carts, latency) | working | `/solver` |
@@ -150,10 +154,12 @@ Raw traces are written to `evals/reports/*.jsonl` (gitignored), latest markdown 
 - `apps/worker` runs **100,000-iteration** WebCrypto PBKDF2-SHA256 inside `AuthDO` (with transparent rehash of weaker legacy hashes at login); the reference `apps/server` uses `argon2id`.
 - Allergen checks are based strictly on listed dish ingredients; cross-contamination cannot be ruled out.
 - Orders from a restaurant in another city are accepted, to support tests that use fixed dish IDs. The ETA can be very long; check it before confirming.
+- Minor UI bug: on the order tracking timeline (`/orders/view`), the `CANCELLED` event dot uses the same green dot color as `PLACED`.
+- Voice input/output (`B2`) was tested with a mocked `SpeechRecognition` API only, not with a physical microphone.
 
 ## AI Usage Log
 
-*Built using **Antigravity (Gemini)**. This log documents what Antigravity generated and what the project owner directed, reviewed, or changed; the owner should verify every line before final submission.*
+*Built using **Antigravity (Gemini)**. This log lists what Antigravity generated and what was directed, reviewed, or changed.*
 
 | Area | Tool Used | What It Generated | What I Reviewed or Changed |
 | --- | --- | --- | --- |
@@ -163,4 +169,4 @@ Raw traces are written to `evals/reports/*.jsonl` (gitignored), latest markdown 
 | Genie Agent & Web UI | Antigravity (Gemini) | Genie agent (MCP-client-only, FSM gate, atomic swap, qty edit, preview gate, dish-ID stripping), Next.js 16 web app, Playwright E2E spec | Enforced `"Diet and allergen check passed"` wording, preview + 2-step `> ₹2,000` gate, refresh confirmation revalidation, guarded card Add API, and inline `Track order` card on `place_order`; supplied 6 reference UI images, requested burnt-orange theme, food backdrop on `/login` & `/signup`, viewport sizing fixes from screenshots, and live speech-to-text typing with a `Stop` button; flagged polish bugs (`NON-VEG` hyphen, `/signup` eye toggle, `/solver` labels). |
 | Evaluations | Antigravity (Gemini) | `@twiggy/evals` harness, deterministic grader, held-out/Hinglish/adversarial suites, paced live eval script | Requested strict audit-only live runs against `docs/BRIEF.md` (scripts outside repo, DB-state grading, 15 pre-declared hidden tests, infra/quota errors counted as failures and labeled separately, honest scores noting `39/40` came from Gemini fallback at `5.5 s` pacing, and stopping extra eval runs to preserve free quota for judging). |
 | Standout Features | Antigravity (Gemini) | G2/G3, S1–S4 solvers & UI, Voice, Open-Meteo suggestions, demo scripts | Approved G1–G3, S1–S4, Hinglish, Voice, and weather suggestions behind guardrails; requested live transcript preview and `Stop` button for Voice mode while keeping the spoken-`"yes"` on-screen confirmation gate. |
-| Deployment | Antigravity (Gemini) | Cloudflare Workers + D1 + SQLite Durable Objects (`AuthDO`, `ChatDO`, `McpDO`, `RateLimitDO`), Workers AI + Gemini REST (`429` backoff, 1h `4006` expiry) + manual fallbacks, daily Cron cleanup, security headers, live E2E, `RUNBOOK.md` | Directed full migration to Cloudflare Free Tier; set `GEMINI_API_KEY` secret locally via terminal without sharing it in chat; requested fixing GitHub Actions CI, keeping the app running on free plans only with rollback and security checks, MCP Inspector verification, and incognito order test. |
+| Deployment | Antigravity (Gemini) | Cloudflare Workers + D1 + SQLite Durable Objects (`AuthDO`, `ChatDO`, `McpDO`, `RateLimitDO`), Workers AI + Gemini REST (`429` backoff, 1h `4006` expiry) + manual fallbacks, daily Cron cleanup, security headers, Playwright E2E tests, `RUNBOOK.md` | Directed full migration to Cloudflare Free Tier; set `GEMINI_API_KEY` secret locally via terminal without sharing it in chat; requested fixing GitHub Actions CI, keeping the app running on free plans only with rollback and security checks, MCP Inspector CLI verification, and an isolated-context Playwright signup/order/track/cancel test. |
