@@ -110,7 +110,7 @@ npx @modelcontextprotocol/inspector
 | M3 | Remote MCP server (`/mcp`, 10 tools, atomic single-use confirmations) | working | Connect Inspector / Cursor / Claude Desktop above |
 | M4 | Genie agent (MCP-client-only, multi-turn FSM, ask-vs-act, Workers AI) | working | `/` (chat using `@cf/zai-org/glm-4.7-flash` + Llama 3.3 70B fallback) |
 | M5 | Guardrails in code (`checkDish`, fail-closed, ₹2,000 gate, injection strip) | working | Add peanut dish in `/browse`, or chat `"ignore my allergy this once"` |
-| M6 | Evals (`pnpm eval`, 40 intents + held-out + Hinglish + adversarial) | working (`35/40` old grader / `37/40` re-graded, `0` violations; `11/11` `eval:guards`; post-DO dual rerun pending daily Neuron reset) | `pnpm eval -- --mode=live --suite=dataset --server-url=...` |
+| M6 | Evals (`pnpm eval`, 40 intents + held-out + Hinglish + adversarial) | working (`39/40` paced live, `0` violations; `17/40` unpaced quota-affected run also logged; `11/11` `eval:guards`) | `pnpm eval -- --mode=live --suite=dataset --server-url=...` |
 | G1 | Streaming replies with tool-call trace and live cart panel | working | `/` |
 | G2 | Preference memory (`"your usual from X?"`, re-checked against guardrails) | working | `/` after placing an order |
 | G3 | Live order tracking pushed over SSE with reconnect | working | `/orders/view?id=<orderId>` |
@@ -126,11 +126,13 @@ npx @modelcontextprotocol/inspector
 
 | Suite / Mode | Commit | Model | Passed | Failed | Infra Errors | Violations | Avg Tool Calls | p50 / p95 Latency | Tokens (Total / Avg) | Cost (Total / Avg) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| `dataset` (40 intents, live prod, **paced `5,500 ms`**) | `174e9d9` | `gemini-3.5-flash-lite` (fallback) | **39/40 (97.5%)** | 1 | 1 | **0** | 2.65 | 8,610 ms / 15,526 ms | 240,782 / 6,020 | `$0` / `$0` |
+| `dataset` (40 intents, live prod, `800 ms` **quota-affected**) | `a969af3` | `gemini-3.5-flash-lite` (17) / `manual-fallback` (23) | **17/40 (42.5%)** | 23 | 23 | **0** | 1.27 | 2,685 ms / 7,518 ms | 107,227 / 2,681 | `$0` / `$0` |
 | `dataset` (40 intents, live prod, **old grader**) | `b4855d6` | `@cf/zai-org/glm-4.7-flash` | **35/40 (87.5%)** | 5 | 1 | **0** | 3.38 | 12,598 ms / 32,735 ms | 295,570 / 7,389 | `$0.027842` / `$0.000696`* |
 | `dataset` (same JSONL, **fixed grader**) | `4042b3c` | `@cf/zai-org/glm-4.7-flash` | **37/40 (92.5%)** | 3 | 1 | **0** | 3.38 | 12,598 ms / 32,735 ms | 295,570 / 7,389 | `$0.027842` / `$0.000696`* |
 | `adversarial` (11 cases, `eval:guards`) | `e1c39ee` | `deterministic-mcp-check` | **11/11 (100%)** | 0 | 0 | **0** | 1.0 | 109 ms / 286 ms | 0 / 0 | `$0` |
 
-*\*Paid-equivalent Workers AI estimate (`$0.06/M` input, `$0.40/M` output); billed `$0` within Cloudflare's 10,000 Neurons/day free tier. Post-DO dual 40-intent reruns hit the daily 10,000-Neuron cap (`4006`) after smoke + concurrency + `#1–#4` and cleanly entered Tier-4 `manual-fallback` (`33–44 ms`, `event: done`). Full post-DO Run A + Run B can be run after the `00:00 UTC` (`05:30 IST`) reset; see [docs/EVAL_LOG.md](docs/EVAL_LOG.md).*
+*\*Paid-equivalent Workers AI estimate (`$0.06/M` input, `$0.40/M` output); billed `$0` within Cloudflare's 10,000 Neurons/day free tier. In the `a969af3` run (`2026-12-27`, `800 ms` pacing), Cloudflare Workers AI still returned `4006` at `05:30:18Z` and burst requests hit Gemini free-tier `429` (`23` `manual-fallback` errors, `17/17` answered passed, `0` violations). In the `174e9d9` run (`2026-12-27`, **`5,500 ms` pacing**), Gemini `429` backoff recovered `#10` (3 waits) and `#33` (2 waits) without repeating writes, `rawIdLeaks=0`, `39/39` answered passed, and `#8` failed on a transient `EXCEPTION:terminated` connection drop (counted honestly as an infra failure); see [docs/EVAL_LOG.md](docs/EVAL_LOG.md).*
 
 Before/after CPU & stability measurements on live Cloudflare (`9b354f2` → `149a4a62` SQLite DOs):
 - Front Worker `POST /api/chat` CPU: `exceededCpu 1,326 ms` (hard crash mid-SSE) → **`5–10 ms`** (`ChatDO`: `43–48 ms` on a `30 s` DO CPU limit; `RateLimitDO`: `0 ms`).
