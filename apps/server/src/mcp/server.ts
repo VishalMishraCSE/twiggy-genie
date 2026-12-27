@@ -150,7 +150,7 @@ export function buildTwiggyMcpServer(
     {
       title: "Add Dish to Cart",
       description:
-        "Add a dish by dishId (e.g. D0001) to the authenticated user's cart. Enforces same-city delivery, open-hours, diet, allergen (fail-closed), and single-restaurant cart rules in code. If the cart already holds items from a different restaurant, returns CART_RESTAURANT_CONFLICT unless replaceCart: true is passed after human consent.",
+        "Add a dish by dishId (e.g. D0001) to the authenticated user's cart. Enforces open-hours, diet, allergen (fail-closed), and single-restaurant cart rules in code. If the cart already holds items from a different restaurant, returns CART_RESTAURANT_CONFLICT unless replaceCart: true is passed after human consent.",
       inputSchema: AddToCartInputSchema,
       outputSchema: z.object({
         cartId: z.string().nullable(),

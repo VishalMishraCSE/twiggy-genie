@@ -15,10 +15,8 @@ import {
   buildOrderSchedule,
   calculateOrderPricing,
   createErrorPayload,
-  createOutOfCityError,
   getMinutesInIST,
   getNextTransitionAt,
-  isSameCity,
   normalizeUserAllergens,
   resolveClock,
   rupeesToPaise,
@@ -43,7 +41,6 @@ import {
   createMcpToken,
   d1ReadWithRetry,
   delayOrder,
-  getLocalOpenSuggestions,
   getMenu,
   isRestaurantOpen,
   mapDishForGuard,
@@ -1010,18 +1007,7 @@ app.post("/api/groups/:token/items", async (c) => {
   const dRow = await c.env.DB.prepare("SELECT * FROM dishes WHERE id = ?").bind(body.dishId).first<DishRow>();
   if (!dRow) throw new TwiggyDomainError("DISH_NOT_FOUND", "Dish not found.", "Check dish ID.");
   const rest = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(dRow.restaurant_id).first<RestaurantRow>();
-  if (!rest) throw new TwiggyDomainError("RESTAURANT_NOT_FOUND", "Restaurant not found.", "Pick a local open restaurant.");
-  if (!isSameCity(g.city, rest.city)) {
-    const localSuggestions = await getLocalOpenSuggestions(c.env.DB, g.city, now);
-    throw createOutOfCityError({
-      restaurantName: rest.name,
-      restaurantId: rest.id,
-      restaurantCity: rest.city,
-      userCity: g.city,
-      localSuggestions,
-    });
-  }
-  if (!isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now)) throw new TwiggyDomainError("RESTAURANT_CLOSED", "Restaurant closed.", "Pick an open one.");
+  if (!rest || !isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now)) throw new TwiggyDomainError("RESTAURANT_CLOSED", "Restaurant closed.", "Pick an open one.");
   if (g.restaurant_id && g.restaurant_id !== rest.id) throw new TwiggyDomainError("CART_RESTAURANT_CONFLICT", `Group locked to ${g.restaurant_id}.`, "Pick from same restaurant.");
   const dish = mapDishForGuard(dRow);
   const check = checkDish({ diet: p.diet, allergens: safeJsonParse<string[]>(p.allergens_json, []) }, dish);
@@ -1074,18 +1060,7 @@ app.post("/api/groups/:token/place", async (c) => {
   const view = await loadGroupView(c.env.DB, c.req.param("token"), now);
   if (!view.restaurant || view.items.length === 0) throw new TwiggyDomainError("CART_EMPTY", "Group order is empty.", "Add items first.");
   const rest = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(view.restaurant.id).first<RestaurantRow>();
-  if (!rest) throw new TwiggyDomainError("RESTAURANT_NOT_FOUND", "Restaurant not found.", "Pick a local open restaurant.");
-  if (!isSameCity(g.city, rest.city) || !isSameCity(auth.user.city, rest.city)) {
-    const localSuggestions = await getLocalOpenSuggestions(c.env.DB, auth.user.city, now);
-    throw createOutOfCityError({
-      restaurantName: rest.name,
-      restaurantId: rest.id,
-      restaurantCity: rest.city,
-      userCity: auth.user.city,
-      localSuggestions,
-    });
-  }
-  if (!isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now)) {
+  if (!rest || !isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now)) {
     throw new TwiggyDomainError("RESTAURANT_CLOSED", "Restaurant is now closed.", "Pick an open restaurant.");
   }
   let maxPrep = 15;

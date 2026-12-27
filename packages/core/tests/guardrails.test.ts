@@ -5,10 +5,8 @@ import {
   ALLERGEN_SAFETY_DISCLAIMER,
   checkBudget,
   checkDish,
-  createOutOfCityError,
   formatUntrustedDescription,
   hasPotentialInjection,
-  isSameCity,
   normalizeAllergenToken,
   normalizeUserAllergens,
   parseAllergensFailClosed,
@@ -222,33 +220,5 @@ describe("prompt-injection sanitization against all dataset restaurants", () => 
 
     const clean = restaurants.find((r) => r.id === "R001")!;
     expect(hasPotentialInjection(clean.description)).toBe(false);
-  });
-});
-
-describe("same-city delivery guardrail", () => {
-  it("checks city equality case-insensitively and fails closed when missing", () => {
-    expect(isSameCity("Bengaluru", "bengaluru")).toBe(true);
-    expect(isSameCity(" Mumbai ", "Mumbai")).toBe(true);
-    expect(isSameCity("Mumbai", "Bengaluru")).toBe(false);
-    expect(isSameCity("", "Bengaluru")).toBe(false);
-    expect(isSameCity("Bengaluru", null)).toBe(false);
-  });
-
-  it("builds OUT_OF_CITY error suggesting local open restaurants", () => {
-    const err = createOutOfCityError({
-      restaurantName: "Chaat Hub 1",
-      restaurantId: "R001",
-      restaurantCity: "Bengaluru",
-      userCity: "Mumbai",
-      localSuggestions: [{ id: "R002", name: "Spice Villa", cuisine: "North Indian" }],
-    });
-    expect(err.code).toBe("OUT_OF_CITY");
-    expect(err.httpStatus).toBe(422);
-    expect(err.message).toContain("Bengaluru");
-    expect(err.message).toContain("Mumbai");
-    expect(err.nextStep).toContain("Spice Villa");
-    expect(err.details?.localSuggestions).toEqual([
-      { id: "R002", name: "Spice Villa", cuisine: "North Indian" },
-    ]);
   });
 });

@@ -8,7 +8,6 @@ export * from "./confirmation.js";
 export * from "./guardrails/allergens.js";
 export * from "./guardrails/diet.js";
 export * from "./guardrails/budget.js";
-export * from "./guardrails/city.js";
 export * from "./guardrails/sanitize.js";
 export * from "./guardrails/check-dish.js";
 export * from "./guardrails/safety-receipt.js";

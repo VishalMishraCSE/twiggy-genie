@@ -542,18 +542,6 @@ describe("deterministic preview_order & high-value > ₹2,000 warning text", () 
     // Also appends warning if an LLM reply omits it
     expect(ensureHighValueWarningText("Preview ready.", 227850, true)).toMatch(/two separate confirmations/i);
     expect(ensureHighValueWarningText("Total ₹500.", 50000, false)).toBe("Total ₹500.");
-
-    // Surfaces local options on OUT_OF_CITY preview failure
-    const outCity = await executePreviewOrder(async () => ({
-      ok: false,
-      data: {
-        code: "OUT_OF_CITY",
-        message: "Chaat Hub 1 is in Bengaluru, outside your delivery city (Mumbai).",
-        nextStep: "Try open options in Mumbai instead: Spice Villa (North Indian).",
-      },
-    }));
-    expect(outCity.reply).toContain("outside your delivery city (Mumbai)");
-    expect(outCity.reply).toContain("Spice Villa");
   });
 });
 

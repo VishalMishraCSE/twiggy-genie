@@ -31,9 +31,8 @@ export async function executePreviewOrder(
   const res = await callMcp("preview_order", {});
   const calls = [{ tool: "preview_order", args: {}, ok: res.ok, data: res.data, durationMs: Date.now() - t0 }];
   if (!res.ok) {
-    const nextStep = typeof res.data.nextStep === "string" && res.data.nextStep.trim() ? ` ${res.data.nextStep.trim()}` : " Add a safe local dish first.";
     return {
-      reply: `Could not preview your order (${String(res.data.message ?? res.data.code ?? "cart is empty")}).${nextStep}`,
+      reply: `Could not preview your order (${String(res.data.message ?? res.data.code ?? "cart is empty")}). Add a safe dish first.`,
       calls,
     };
   }

@@ -5,12 +5,10 @@ import {
   calculateEtaMinutes,
   checkDish,
   computeExactGroupSplit,
-  createOutOfCityError,
   generateOpaqueToken,
   getNextTransitionAt,
   hashToken,
   isRestaurantOpen,
-  isSameCity,
   normalizeUserAllergens,
   rupeesToPaise,
   solveGroupMeal,
@@ -21,7 +19,6 @@ import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import { EventEmitter } from "node:events";
 import * as schema from "../db/schema.js";
 import type { AnyPgDb, SafeUser } from "./auth.js";
-import { getLocalOpenSuggestions } from "./commerce.js";
 import type { OrderServiceDeps } from "./orders.js";
 
 export const groupEventBus = new EventEmitter();
@@ -283,20 +280,7 @@ export async function addGroupOrderItem(
     .from(schema.restaurants)
     .where(eq(schema.restaurants.id, dish.restaurantId))
     .limit(1);
-  if (!rest) {
-    throw new TwiggyDomainError("RESTAURANT_NOT_FOUND", "Restaurant not found.", "Choose an open local restaurant.");
-  }
-  if (!isSameCity(group.city, rest.city)) {
-    const localSuggestions = await getLocalOpenSuggestions(db, group.city, now);
-    throw createOutOfCityError({
-      restaurantName: rest.name,
-      restaurantId: rest.id,
-      restaurantCity: rest.city,
-      userCity: group.city,
-      localSuggestions,
-    });
-  }
-  if (!isRestaurantOpen({ isOpen: rest.isOpen, openHours: rest.openHours }, now)) {
+  if (!rest || !isRestaurantOpen({ isOpen: rest.isOpen, openHours: rest.openHours }, now)) {
     throw new TwiggyDomainError("RESTAURANT_CLOSED", "Restaurant is currently closed.", "Choose an open restaurant.");
   }
 
@@ -441,21 +425,7 @@ export async function placeGroupOrderAsHost(
     .from(schema.restaurants)
     .where(eq(schema.restaurants.id, group.restaurantId))
     .limit(1);
-  if (!rest) {
-    throw new TwiggyDomainError("RESTAURANT_NOT_FOUND", "Group restaurant not found.", "Choose another restaurant.");
-  }
-  if (!isSameCity(group.city, rest.city) || !isSameCity(host.city, rest.city)) {
-    const targetCity = host.city;
-    const localSuggestions = await getLocalOpenSuggestions(deps.db, targetCity, now);
-    throw createOutOfCityError({
-      restaurantName: rest.name,
-      restaurantId: rest.id,
-      restaurantCity: rest.city,
-      userCity: targetCity,
-      localSuggestions,
-    });
-  }
-  if (!isRestaurantOpen({ isOpen: rest.isOpen, openHours: rest.openHours }, now)) {
+  if (!rest || !isRestaurantOpen({ isOpen: rest.isOpen, openHours: rest.openHours }, now)) {
     throw new TwiggyDomainError("RESTAURANT_CLOSED", "Group restaurant is closed.", "Choose another restaurant.");
   }
 
