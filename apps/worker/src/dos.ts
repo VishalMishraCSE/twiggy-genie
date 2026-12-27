@@ -23,6 +23,8 @@ import {
 } from "./agent-fsm.js";
 import {
   executeAtomicSwapLessSpicy,
+  executeQuantityEditAndPreview,
+  parseQuantityEditRequest,
   parseSwapLessSpicyRequest,
 } from "./agent-actions.js";
 import {
@@ -701,10 +703,12 @@ export class ChatDO extends DurableObject<WorkerEnv> {
             return;
           }
 
-          const swapReq = parseSwapLessSpicyRequest(text);
-          if (swapReq.isSwap) {
-            const out = await executeAtomicSwapLessSpicy(callMcp, swapReq.targetHint);
-            for (const c of out.calls) {
+          const emitActionResult = (
+            calls: Array<{ tool: string; args: Record<string, unknown>; ok: boolean; data: Record<string, unknown>; durationMs: number }>,
+            cartData?: Record<string, unknown>,
+            previewData?: Record<string, unknown>,
+          ) => {
+            for (const c of calls) {
               const uiData = buildCompactUiData(c.tool, c.ok ? c.data : null);
               const entry = {
                 tool: c.tool,
@@ -718,11 +722,11 @@ export class ChatDO extends DurableObject<WorkerEnv> {
               trace.push(entry);
               send("tool_result", { entry });
             }
-            if (out.cartData) send("cart_update", { cart: out.cartData });
-            if (out.previewData) {
-              const status = String(out.previewData.status ?? "");
-              const totalP = Number((out.previewData.pricing as Record<string, unknown> | undefined)?.totalPaise ?? 0);
-              const budgetOk = (out.previewData.budgetCheck as { ok?: boolean } | undefined)?.ok ?? true;
+            if (cartData) send("cart_update", { cart: cartData });
+            if (previewData) {
+              const status = String(previewData.status ?? "");
+              const totalP = Number((previewData.pricing as Record<string, unknown> | undefined)?.totalPaise ?? 0);
+              const budgetOk = (previewData.budgetCheck as { ok?: boolean } | undefined)?.ok ?? true;
               if (status === "needs_high_value_confirmation") {
                 gate = {
                   fsmState: "awaiting_yes",
@@ -743,18 +747,24 @@ export class ChatDO extends DurableObject<WorkerEnv> {
                   pendingNeedsBudgetAck: true,
                   pendingPreviewExpiresAt: null,
                 };
-              } else if (typeof out.previewData.confirmationId === "string") {
+              } else if (typeof previewData.confirmationId === "string") {
                 gate = {
                   fsmState: "awaiting_yes",
-                  pendingConfirmationId: out.previewData.confirmationId,
-                  pendingCartVersion: Number(out.previewData.cartVersion ?? 0),
+                  pendingConfirmationId: previewData.confirmationId,
+                  pendingCartVersion: Number(previewData.cartVersion ?? 0),
                   pendingTotalPaise: totalP,
                   pendingNeedsHighValue: false,
                   pendingNeedsBudgetAck: false,
-                  pendingPreviewExpiresAt: out.previewData.expiresAt ? new Date(String(out.previewData.expiresAt)) : new Date(Date.now() + 10 * 60_000),
+                  pendingPreviewExpiresAt: previewData.expiresAt ? new Date(String(previewData.expiresAt)) : new Date(Date.now() + 10 * 60_000),
                 };
               }
             }
+          };
+
+          const swapReq = parseSwapLessSpicyRequest(text);
+          if (swapReq.isSwap) {
+            const out = await executeAtomicSwapLessSpicy(callMcp, swapReq.targetHint);
+            emitActionResult(out.calls, out.cartData, out.previewData);
             send("token", { text: out.reply });
             await finish(out.reply, trace, {
               provider: "code-guard",
@@ -766,6 +776,25 @@ export class ChatDO extends DurableObject<WorkerEnv> {
               latencyMs: Date.now() - turnStartMs,
             });
             return;
+          }
+
+          const qtyReq = parseQuantityEditRequest(text);
+          if (qtyReq.isQtyEdit) {
+            const out = await executeQuantityEditAndPreview(callMcp, qtyReq);
+            if (out.handled) {
+              emitActionResult(out.calls, out.cartData, out.previewData);
+              send("token", { text: out.reply });
+              await finish(out.reply, trace, {
+                provider: "code-guard",
+                model: "deterministic-qty-edit",
+                inputTokens: 0,
+                outputTokens: 0,
+                totalTokens: 0,
+                estimatedCostUsd: 0,
+                latencyMs: Date.now() - turnStartMs,
+              });
+              return;
+            }
           }
 
           // Build tool-returned dishId allow-list + in-flight safe-read deduplication

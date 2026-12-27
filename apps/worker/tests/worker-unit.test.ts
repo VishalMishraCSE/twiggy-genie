@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   executeAtomicSwapLessSpicy,
+  executeQuantityEditAndPreview,
+  parseQuantityEditRequest,
   parseSwapLessSpicyRequest,
 } from "../src/agent-actions.js";
 import {
@@ -467,5 +469,46 @@ describe("atomic dish swap in code (add replacement before removing old dish)", 
     }, null);
     expect(addFail.swapped).toBe(false);
     expect(ops2).not.toContain("update_cart_item");
+  });
+});
+
+describe("quantity edit and re-preview ('yes but make it two')", () => {
+  it("updates cart qty and calls preview_order again without ever calling place_order", async () => {
+    expect(parseQuantityEditRequest("yes but make it two")).toEqual({
+      isQtyEdit: true,
+      quantity: 2,
+      isDouble: false,
+    });
+    expect(parseQuantityEditRequest("double it")).toEqual({
+      isQtyEdit: true,
+      quantity: null,
+      isDouble: true,
+    });
+    const toolsCalled: string[] = [];
+    let updatedQty = 0;
+    const out = await executeQuantityEditAndPreview(async (tool, args) => {
+      toolsCalled.push(tool);
+      if (tool === "view_cart") return { ok: true, data: { items: [{ dishId: "D0001", name: "Mysore Masala Dosa", quantity: 1 }] } };
+      if (tool === "update_cart_item") {
+        updatedQty = Number(args.quantity);
+        return { ok: true, data: { items: [{ dishId: "D0001", quantity: updatedQty }] } };
+      }
+      if (tool === "preview_order") {
+        return { ok: true, data: { status: "ready_to_place", confirmationId: "c2", pricing: { totalPaise: 73080 } } };
+      }
+      return { ok: false, data: {} };
+    }, { quantity: 2, isDouble: false });
+
+    expect(out.handled).toBe(true);
+    expect(updatedQty).toBe(2);
+    expect(toolsCalled).toEqual(["view_cart", "update_cart_item", "preview_order"]);
+    expect(toolsCalled).not.toContain("place_order");
+    expect(out.reply).toContain("₹730.80");
+    expect(out.reply).not.toMatch(/\bD\d{4}\b/);
+  });
+
+  it("defers when cart is empty so Genie asks which dish", async () => {
+    const out = await executeQuantityEditAndPreview(async () => ({ ok: true, data: { items: [] } }), { quantity: 2, isDouble: false });
+    expect(out.handled).toBe(false);
   });
 });

@@ -6,6 +6,103 @@ export type McpCallFn = (
 const SWAP_LESS_SPICY_RE =
   /\b(swap|replace|switch|change)\b.{0,50}\b(less\s+spicy|milder|mild|not\s+as\s+spicy|kam\s+teekha|kam\s+tikha|lower\s+spice)\b/i;
 
+const QTY_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
+
+export function parseQuantityEditRequest(
+  text: string,
+): { isQtyEdit: boolean; quantity: number | null; isDouble: boolean } {
+  const cleaned = text.trim().toLowerCase();
+  if (/\b(cancel|remove|delete|drop|swap|replace)\b/i.test(cleaned)) {
+    return { isQtyEdit: false, quantity: null, isDouble: false };
+  }
+  if (/\bdouble\s+it\b/i.test(cleaned)) {
+    return { isQtyEdit: true, quantity: null, isDouble: true };
+  }
+  const m = /\b(?:make\s+(?:it|that|this)|change\s+(?:it|that|qty|quantity)\s+to|set\s+(?:qty|quantity)\s+to|update\s+(?:qty|quantity)\s+to|want)\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\b/i.exec(cleaned);
+  if (!m?.[1]) return { isQtyEdit: false, quantity: null, isDouble: false };
+  const token = m[1].toLowerCase();
+  const qty = QTY_WORDS[token] ?? Number(token);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
+    return { isQtyEdit: false, quantity: null, isDouble: false };
+  }
+  return { isQtyEdit: true, quantity: qty, isDouble: false };
+}
+
+/**
+ * Handles edits like "yes but make it two": updates cart quantity via MCP and calls preview_order again.
+ * NEVER calls place_order. If cart is empty, returns handled: false so normal clarification runs.
+ */
+export async function executeQuantityEditAndPreview(
+  callMcp: McpCallFn,
+  req: { quantity: number | null; isDouble: boolean },
+): Promise<{
+  handled: boolean;
+  reply: string;
+  calls: Array<{ tool: string; args: Record<string, unknown>; ok: boolean; data: Record<string, unknown>; durationMs: number }>;
+  cartData?: Record<string, unknown>;
+  previewData?: Record<string, unknown>;
+}> {
+  const calls: Array<{ tool: string; args: Record<string, unknown>; ok: boolean; data: Record<string, unknown>; durationMs: number }> = [];
+  const invoke = async (tool: string, args: Record<string, unknown>) => {
+    const t0 = Date.now();
+    const res = await callMcp(tool, args);
+    calls.push({ tool, args, ok: res.ok, data: res.data, durationMs: Date.now() - t0 });
+    return res;
+  };
+
+  const vc = await invoke("view_cart", {});
+  const items = Array.isArray(vc.data.items) ? (vc.data.items as Array<Record<string, unknown>>) : [];
+  if (!vc.ok || items.length === 0) {
+    return { handled: false, reply: "", calls };
+  }
+
+  const target = items[items.length - 1]!;
+  const dishId = String(target.dishId ?? "");
+  const dishName = String(target.name ?? "your item");
+  const currentQty = Math.max(1, Number(target.quantity ?? 1));
+  const nextQty = Math.min(20, req.isDouble ? currentQty * 2 : (req.quantity ?? currentQty));
+
+  const upd = await invoke("update_cart_item", { dishId, quantity: nextQty });
+  if (!upd.ok) {
+    return {
+      handled: true,
+      reply: `Could not update quantity for ${dishName} (${String(upd.data.message ?? upd.data.code ?? "error")}). No order was placed.`,
+      calls,
+    };
+  }
+
+  const prevRes = await invoke("preview_order", {});
+  const totalP = Number((prevRes.data.pricing as Record<string, unknown> | undefined)?.totalPaise ?? 0);
+  const needsHv =
+    prevRes.data.status === "needs_high_value_confirmation" ||
+    Boolean((prevRes.data.pricing as Record<string, unknown> | undefined)?.needsHighValueConfirmation);
+  const needsBudget = prevRes.data.status === "needs_budget_acknowledgement";
+  const confirmPrompt = needsHv
+    ? "Because the total is above ₹2,000, two separate confirmations are needed before ordering. Reply \"yes\" for confirmation 1 of 2."
+    : needsBudget
+      ? "This exceeds your budget. Reply \"yes\" to acknowledge and get a fresh preview."
+      : "I haven't placed the order yet — reply \"yes\" to confirm and place it.";
+
+  return {
+    handled: true,
+    reply: `Updated ${dishName} to ${nextQty}. New total: ${formatPaiseShort(totalP)}. ${confirmPrompt}`,
+    calls,
+    cartData: upd.data,
+    ...(prevRes.ok ? { previewData: prevRes.data } : {}),
+  };
+}
+
 export function parseSwapLessSpicyRequest(text: string): { isSwap: boolean; targetHint: string | null } {
   if (!SWAP_LESS_SPICY_RE.test(text)) return { isSwap: false, targetHint: null };
   const m = /\b(?:swap|replace|switch|change)\s+(?:the\s+)?([a-z][a-z\s]{1,25}?)\s+(?:for|with|to)\b/i.exec(text);
