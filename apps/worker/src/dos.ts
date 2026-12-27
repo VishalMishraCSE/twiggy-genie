@@ -29,8 +29,10 @@ import {
   QUOTA_EXHAUSTED_FALLBACK_MESSAGE,
   buildCompactUiData,
   callGeminiRestFallback,
+  computeWorkersAiSkipTtlSeconds,
   estimateWorkersAiCost,
   isGeminiQuotaError,
+  isQuotaSkipActive,
   isWorkersAiQuotaError,
   runWorkersAiAgentLoop,
   type StaticToolDef,
@@ -234,7 +236,8 @@ export class RateLimitDO extends DurableObject<WorkerEnv> {
               .exec<{ expires_at: number }>("SELECT expires_at FROM buckets_v2 WHERE key = ?", key)
               .toArray()[0]
           : undefined;
-        return Response.json({ active: Boolean(row && row.expires_at > nowSec) });
+        const active = Boolean(row && row.expires_at > nowSec);
+        return Response.json({ active, expiresAt: active && row ? row.expires_at * 1000 : 0 });
       }
       if (request.method === "POST") {
         let fb: { key?: string; ttlSeconds?: number };
@@ -358,14 +361,8 @@ interface ConversationRow {
  * persists FSM state in D1, reserves a tool-free final step, falls back to
  * plain-fetch Gemini REST (GEMINI_API_KEY), and falls back to manual ordering.
  */
-// Process-local fast path for Workers AI 4006 circuit breaker (also persisted in RateLimitDO until 00:00 UTC)
-let waiQuotaExhaustedUtcDay = "";
-
-function secondsUntilNextUtcMidnight(nowMs = Date.now()): number {
-  const d = new Date(nowMs);
-  const nextMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0);
-  return Math.max(60, Math.ceil((nextMidnight - nowMs) / 1000));
-}
+// Process-local fast path for Workers AI 4006 circuit breaker (expires after 1h or at 00:00 UTC)
+let waiQuotaSkipUntilMs = 0;
 
 export class ChatDO extends DurableObject<WorkerEnv> {
   private mcpHandler: ReturnType<typeof createWorkerMcpHandler> | null = null;
@@ -881,9 +878,9 @@ export class ChatDO extends DurableObject<WorkerEnv> {
           let succeeded = false;
           let quotaHit = false;
           const utcDay = new Date().toISOString().slice(0, 10);
-          const bypassWorkersAi = Boolean(skipWorkersAi) || waiQuotaExhaustedUtcDay === utcDay;
+          const bypassWorkersAi = Boolean(skipWorkersAi) || isQuotaSkipActive(waiQuotaSkipUntilMs);
 
-          // Tier 1 & 2: Cloudflare Workers AI (primary -> fallback model), skipped until 00:00 UTC after 4006
+          // Tier 1 & 2: Cloudflare Workers AI (primary -> fallback model), skipped briefly after 4006 (max 1h / 00:00 UTC)
           if (env.AI && !bypassWorkersAi) {
             for (const modelId of workersAiModels) {
               try {
@@ -912,14 +909,15 @@ export class ChatDO extends DurableObject<WorkerEnv> {
                 console.error(JSON.stringify({ level: "warn", requestId, msg: "workers_ai_failed", modelId, err: err instanceof Error ? err.message : String(err) }));
                 if (isWorkersAiQuotaError(err)) {
                   quotaHit = true;
-                  waiQuotaExhaustedUtcDay = utcDay;
+                  const ttlSeconds = computeWorkersAiSkipTtlSeconds();
+                  waiQuotaSkipUntilMs = Date.now() + ttlSeconds * 1000;
                   const rlNs = (ctx.exports as Record<string, DurableObjectNamespaceLike | undefined> | undefined)?.RateLimitDO ?? env.RATE_LIMIT_DO;
                   if (rlNs) {
                     try {
                       await rlNs.getByName("rl:wai_circuit:g").fetch("https://rl.internal/flag", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ key: `wai_4006:${utcDay}`, ttlSeconds: secondsUntilNextUtcMidnight() }),
+                        body: JSON.stringify({ key: `wai_4006:${utcDay}`, ttlSeconds }),
                       });
                     } catch { /* in-isolate cache still protects this isolate */ }
                   }

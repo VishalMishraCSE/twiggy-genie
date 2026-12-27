@@ -4,7 +4,9 @@ import {
   QUOTA_EXHAUSTED_FALLBACK_MESSAGE,
   buildCompactUiData,
   callGeminiRestFallback,
+  computeWorkersAiSkipTtlSeconds,
   isGeminiQuotaError,
+  isQuotaSkipActive,
   isWorkersAiQuotaError,
   looksLikePreambleOnly,
   runWorkersAiAgentLoop,
@@ -283,12 +285,23 @@ describe("crash-prevention guards (safeJsonParse & bounded soft burst limiter)",
 });
 
 describe("Workers AI 4006 circuit breaker & server-side UI card builder", () => {
-  it("detects Workers AI 4006 and Gemini 429 quota errors accurately", () => {
+  it("detects Workers AI 4006 and expires quota skip after 1h or at 00:00 UTC", () => {
     expect(isWorkersAiQuotaError(new Error("4006: you have used up your daily free allocation of 10,000 neurons"))).toBe(true);
     expect(isWorkersAiQuotaError(new Error("TIMEOUT:ai_step_0:24000ms"))).toBe(false);
     expect(isGeminiQuotaError(new Error("GEMINI_HTTP_429"))).toBe(true);
     expect(isGeminiQuotaError(new Error("GEMINI_HTTP_500"))).toBe(false);
     expect(QUOTA_EXHAUSTED_FALLBACK_MESSAGE).toContain("daily limit");
+
+    // Mid-day: capped at 1 hour (3600s) so rolling resets recover quickly
+    const midDayMs = Date.parse("2026-12-27T05:30:00Z");
+    expect(computeWorkersAiSkipTtlSeconds(midDayMs)).toBe(3600);
+    expect(isQuotaSkipActive(midDayMs + 3600_000, midDayMs + 3599_000)).toBe(true);
+    expect(isQuotaSkipActive(midDayMs + 3600_000, midDayMs + 3600_000)).toBe(false);
+
+    // 5 minutes before UTC midnight: expires cleanly at 00:00 UTC (300s, not 3600s)
+    const nearMidnightMs = Date.parse("2026-12-27T23:55:00Z");
+    expect(computeWorkersAiSkipTtlSeconds(nearMidnightMs)).toBe(300);
+    expect(isQuotaSkipActive(nearMidnightMs + 300_000, Date.parse("2026-12-28T00:00:00Z"))).toBe(false);
   });
 
   it("builds dish and bill_preview cards strictly from tool outputs (never model text)", () => {

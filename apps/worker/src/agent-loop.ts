@@ -20,6 +20,22 @@ export const MANUAL_ORDERING_FALLBACK_MESSAGE =
 export const QUOTA_EXHAUSTED_FALLBACK_MESSAGE =
   "AI assistants have reached their daily limit. You can keep ordering manually via Browse, Meal Solver, or Group Order — every allergen, diet, budget, and confirmation check remains active.";
 
+export const WORKERS_AI_SKIP_MAX_SECONDS = 3600; // Re-probe after at most 1h, or at 00:00 UTC (whichever is sooner)
+
+export function secondsUntilNextUtcMidnight(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  const nextMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0);
+  return Math.max(60, Math.ceil((nextMidnight - nowMs) / 1000));
+}
+
+export function computeWorkersAiSkipTtlSeconds(nowMs = Date.now()): number {
+  return Math.min(WORKERS_AI_SKIP_MAX_SECONDS, secondsUntilNextUtcMidnight(nowMs));
+}
+
+export function isQuotaSkipActive(skipUntilMs: number, nowMs = Date.now()): boolean {
+  return skipUntilMs > nowMs;
+}
+
 export function isWorkersAiQuotaError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /\b4006\b|daily free allocation|10,000 neurons/i.test(msg);
