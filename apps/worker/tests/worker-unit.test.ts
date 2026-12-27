@@ -9,6 +9,7 @@ import {
   isQuotaSkipActive,
   isWorkersAiQuotaError,
   looksLikePreambleOnly,
+  parseRetryAfterMs,
   runWorkersAiAgentLoop,
   stripNullToolArgs,
 } from "../src/agent-loop.js";
@@ -354,5 +355,59 @@ describe("Workers AI 4006 circuit breaker & server-side UI card builder", () => 
       id: "ord-1", restaurantName: "Tadka Cafe 73", status: "CANCELLED", totalPaise: 32610, etaMinutes: 48, canCancel: false,
     });
     expect(cancelledCard).toMatchObject({ kind: "order_status", orderId: "ord-1", status: "CANCELLED", canCancel: false });
+  });
+
+  it("retries Gemini 429 respecting Retry-After (<20s), emits waiting message, and never repeats cart/order writes", async () => {
+    expect(parseRetryAfterMs("3")).toBe(3000);
+    expect(parseRetryAfterMs("invalid")).toBeNull();
+    const slept: number[] = [];
+    const waitedNotices: number[] = [];
+    let writeCount = 0;
+    let calls = 0;
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "add_to_cart", args: { dishId: "D0001", quantity: 1 } } }] } }],
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (calls === 2) {
+        // 429 right AFTER add_to_cart executed — retry MUST only repeat LLM synthesis, NOT add_to_cart!
+        return new Response("rate limited", { status: 429, headers: { "Retry-After": "3" } });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { role: "model", parts: [{ text: "Added Mysore Masala Dosa." }] } }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const out = await callGeminiRestFallback({
+      apiKey: "dummy-key",
+      systemPrompt: "sys",
+      history: [],
+      userText: "add D0001",
+      toolDefs: [{ name: "add_to_cart", description: "add", parameters: { type: "object" } }],
+      executeTool: async (name) => {
+        if (name === "add_to_cart") writeCount += 1;
+        return { items: [{ dishId: "D0001", quantity: 1 }] };
+      },
+      fetchFn: fakeFetch,
+      sleepFn: async (ms) => { slept.push(ms); },
+      onRetryWait: ({ waitMs }) => { waitedNotices.push(waitMs); },
+    });
+    expect(out.reply).toBe("Added Mysore Masala Dosa.");
+    expect(writeCount).toBe(1);
+    expect(slept).toEqual([3000]);
+    expect(waitedNotices).toEqual([3000]);
+
+    // Refuse Retry-After exceeding <20s total cap without sleeping 120s
+    const sleptLong: number[] = [];
+    await expect(callGeminiRestFallback({
+      apiKey: "dummy-key",
+      systemPrompt: "sys",
+      history: [],
+      userText: "hi",
+      fetchFn: async () => new Response("rate limited", { status: 429, headers: { "Retry-After": "120" } }),
+      sleepFn: async (ms) => { sleptLong.push(ms); },
+    })).rejects.toThrow("GEMINI_HTTP_429");
+    expect(sleptLong).toEqual([]);
   });
 });

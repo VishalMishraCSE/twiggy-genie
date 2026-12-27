@@ -41,6 +41,23 @@ export function isWorkersAiQuotaError(err: unknown): boolean {
   return /\b4006\b|daily free allocation|10,000 neurons/i.test(msg);
 }
 
+export const MAX_GEMINI_RETRY_WAIT_MS = 18_000; // Strictly under 20s total wait across 429 retries
+
+export function parseRetryAfterMs(headerVal: string | null, nowMs = Date.now()): number | null {
+  if (!headerVal) return null;
+  const trimmed = headerVal.trim();
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const ms = Math.round(Number(trimmed) * 1000);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - nowMs;
+    return delta > 0 ? delta : null;
+  }
+  return null;
+}
+
 export function isGeminiQuotaError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /GEMINI_HTTP_429|RESOURCE_EXHAUSTED|quota/i.test(msg);
@@ -475,14 +492,20 @@ export async function callGeminiRestFallback(params: {
   maxToolSteps?: number;
   maxToolCalls?: number;
   timeoutMs?: number;
+  maxRetryWaitMs?: number;
+  onRetryWait?: (info: { waitMs: number; attempt: number; reason: string }) => void;
+  sleepFn?: (ms: number) => Promise<void>;
   fetchFn?: typeof fetch;
 }): Promise<{ reply: string; inputTokens: number; outputTokens: number; model: string }> {
   const model = params.modelId?.trim() || DEFAULT_GEMINI_MODEL;
   const f = params.fetchFn ?? fetch;
+  const sleep = params.sleepFn ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const maxRetryWaitMs = Math.min(MAX_GEMINI_RETRY_WAIT_MS, params.maxRetryWaitMs ?? MAX_GEMINI_RETRY_WAIT_MS);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const timeoutMs = params.timeoutMs ?? 15_000;
   const maxToolSteps = params.toolDefs?.length && params.executeTool ? (params.maxToolSteps ?? MAX_TOOL_STEPS) : 1;
   const maxToolCalls = params.maxToolCalls ?? MAX_TOOL_CALLS_PER_TURN;
+  let totalRetryWaitMs = 0;
 
   const contents: GeminiContent[] = [
     ...params.history.slice(-8).map((m) => ({
@@ -506,30 +529,57 @@ export async function callGeminiRestFallback(params: {
       : undefined;
 
   const callOnce = async (allowTools: boolean, extraSystemNote?: string) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const sysText = extraSystemNote ? `${params.systemPrompt}\n${extraSystemNote}` : params.systemPrompt;
-      const payload: Record<string, unknown> = {
-        systemInstruction: { parts: [{ text: sysText }] },
-        contents,
-        generationConfig: { maxOutputTokens: 450, temperature: 0.2 },
-      };
-      if (toolsPayload) {
-        payload.tools = toolsPayload;
-        if (!allowTools) {
-          payload.toolConfig = { functionCallingConfig: { mode: "NONE" } };
-        }
+    const sysText = extraSystemNote ? `${params.systemPrompt}\n${extraSystemNote}` : params.systemPrompt;
+    const payload: Record<string, unknown> = {
+      systemInstruction: { parts: [{ text: sysText }] },
+      contents,
+      generationConfig: { maxOutputTokens: 450, temperature: 0.2 },
+    };
+    if (toolsPayload) {
+      payload.tools = toolsPayload;
+      if (!allowTools) {
+        payload.toolConfig = { functionCallingConfig: { mode: "NONE" } };
       }
-      const res = await f(url, {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": params.apiKey.trim(),
-        },
-        body: JSON.stringify(payload),
-      });
+    }
+
+    // Retry ONLY the LLM HTTP request on 429 — never repeats any executed cart or order writes!
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let res: Response;
+      try {
+        res = await f(url, {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": params.apiKey.trim(),
+          },
+          body: JSON.stringify(payload),
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (res.status === 429 && attempt < 3) {
+        const remainingBudget = maxRetryWaitMs - totalRetryWaitMs;
+        if (remainingBudget < 500) {
+          throw new Error("GEMINI_HTTP_429");
+        }
+        const retryHeaderMs = parseRetryAfterMs(res.headers.get("retry-after"));
+        const fallbackBackoffMs = 2_000 * 2 ** attempt;
+        const desiredWaitMs = retryHeaderMs ?? fallbackBackoffMs;
+        if (retryHeaderMs !== null && retryHeaderMs > remainingBudget) {
+          // Respect server Retry-After: don't hammer early if it exceeds our <20s total cap
+          throw new Error("GEMINI_HTTP_429");
+        }
+        const waitMs = Math.min(desiredWaitMs, remainingBudget);
+        totalRetryWaitMs += waitMs;
+        params.onRetryWait?.({ waitMs, attempt: attempt + 1, reason: "rate_limit" });
+        await sleep(waitMs);
+        continue;
+      }
+
       if (!res.ok) {
         throw new Error(`GEMINI_HTTP_${res.status}`);
       }
@@ -537,9 +587,8 @@ export async function callGeminiRestFallback(params: {
         candidates?: Array<{ content?: { role?: string; parts?: GeminiPart[] } }>;
         usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
       };
-    } finally {
-      clearTimeout(timer);
     }
+    throw new Error("GEMINI_HTTP_429");
   };
 
   let inputTokens = 0;

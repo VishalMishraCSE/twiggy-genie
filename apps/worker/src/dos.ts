@@ -943,6 +943,11 @@ export class ChatDO extends DurableObject<WorkerEnv> {
                 maxToolSteps: MAX_TOOL_STEPS,
                 maxToolCalls: MAX_TOOL_CALLS_PER_TURN,
                 timeoutMs: 15_000,
+                onRetryWait: ({ waitMs }) => {
+                  send("status", {
+                    message: `AI is busy right now — waiting ${Math.max(1, Math.ceil(waitMs / 1000))}s before retrying…`,
+                  });
+                },
               });
               reply = gOut.reply;
               usedProvider = "gemini-rest-fallback";

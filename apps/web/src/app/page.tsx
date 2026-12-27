@@ -254,8 +254,11 @@ export default function GenieChatPage() {
             setFsmState(String(data.fsmState ?? "browsing"));
             setAwaitingHighValue(Boolean(data.awaitingHighValue));
             setHasPendingConfirmation(Boolean(data.hasPendingConfirmation));
+          } else if (evName === "status" && typeof data.message === "string") {
+            setNoticeMsg(data.message);
           } else if (evName === "done") {
             receivedTerminal = true;
+            setNoticeMsg(null);
             const finalReply = String(data.reply ?? "");
             const finalTrace = (data.toolTrace as ToolTraceEntry[]) ?? collectedTrace;
             setLiveTrace([]);
