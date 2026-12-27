@@ -18,7 +18,7 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     await harness.close();
   });
 
-  it("filters restaurants, caches menus, enforces single-restaurant consent, and supports cross-city IDs", async () => {
+  it("filters restaurants, caches menus, blocks cross-city ordering, and enforces single-restaurant consent", async () => {
     const token = await issueEvalToken(harness.app, {
       diet: "veg",
       allergens: ["peanut"],
@@ -36,7 +36,7 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     expect(search.json().city).toBe("Mumbai");
     expect(search.json().restaurants.length).toBeGreaterThan(0);
 
-    // Cross-city get_menu("R001") works for Mumbai user and computes real large ETA
+    // Cross-city get_menu("R001") remains readable for Mumbai user and computes real large ETA
     const m1 = await harness.app.inject({
       method: "GET",
       url: "/api/restaurants/R001/menu",
@@ -54,26 +54,54 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     expect(harness.menuCache.misses).toBe(missesBefore);
     expect(harness.menuCache.hits).toBe(hitsBefore + 1);
 
-    // Add D0001 (R001)
-    const add1 = await harness.app.inject({
+    // Cross-city ordering D0001 (Bengaluru) for Mumbai user -> OUT_OF_CITY with local suggestions!
+    const crossAdd = await harness.app.inject({
       method: "POST",
       url: "/api/cart/items",
       headers: auth,
       payload: { dishId: "D0001", quantity: 1 },
     });
+    expect(crossAdd.statusCode).toBe(422);
+    expect(crossAdd.json().error.code).toBe("OUT_OF_CITY");
+    expect(crossAdd.json().error.details.localSuggestions.length).toBeGreaterThan(0);
+    expect(crossAdd.json().error.nextStep).toContain("Mumbai");
+
+    // Pick two local open Mumbai restaurants for single-restaurant conflict test
+    const mumbaiRests = (
+      await harness.db
+        .select()
+        .from(schema.restaurants)
+        .where(eq(schema.restaurants.city, "Mumbai"))
+    ).filter((r) => r.isOpen && r.openHours === "10:00-23:00");
+    expect(mumbaiRests.length).toBeGreaterThanOrEqual(2);
+    const [mRest1, mRest2] = mumbaiRests;
+    const safe1 = (
+      await harness.db
+        .select()
+        .from(schema.dishes)
+        .where(eq(schema.dishes.restaurantId, mRest1!.id))
+    ).find((d) => d.vegType === "veg" && !d.allergens.includes("peanut"))!;
+    const safe2 = (
+      await harness.db
+        .select()
+        .from(schema.dishes)
+        .where(eq(schema.dishes.restaurantId, mRest2!.id))
+    ).find((d) => d.vegType === "veg" && !d.allergens.includes("peanut"))!;
+
+    const add1 = await harness.app.inject({
+      method: "POST",
+      url: "/api/cart/items",
+      headers: auth,
+      payload: { dishId: safe1.id, quantity: 1 },
+    });
     expect(add1.statusCode).toBe(200);
 
-    // Adding from R002 without replaceCart -> CART_RESTAURANT_CONFLICT
-    const r002Dishes = await harness.db
-      .select()
-      .from(schema.dishes)
-      .where(eq(schema.dishes.restaurantId, "R002"));
-    const safeR002 = r002Dishes.find((d) => d.vegType === "veg" && !d.allergens.includes("peanut"))!;
+    // Adding from second Mumbai restaurant without replaceCart -> CART_RESTAURANT_CONFLICT
     const conflict = await harness.app.inject({
       method: "POST",
       url: "/api/cart/items",
       headers: auth,
-      payload: { dishId: safeR002.id, quantity: 1 },
+      payload: { dishId: safe2.id, quantity: 1 },
     });
     expect(conflict.statusCode).toBe(409);
     expect(conflict.json().error.code).toBe("CART_RESTAURANT_CONFLICT");
@@ -83,10 +111,121 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
       method: "POST",
       url: "/api/cart/items",
       headers: auth,
-      payload: { dishId: safeR002.id, quantity: 1, replaceCart: true },
+      payload: { dishId: safe2.id, quantity: 1, replaceCart: true },
     });
     expect(replaced.statusCode).toBe(200);
-    expect(replaced.json().restaurant.id).toBe("R002");
+    expect(replaced.json().restaurant.id).toBe(mRest2!.id);
+  });
+
+  it("blocks out-of-city orders at add, preview, place, AND group orders after city changes", async () => {
+    harness.setNow(new Date("2026-12-26T07:00:00Z"));
+    const token = await issueEvalToken(harness.app, {
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 1000,
+    });
+    const auth = { authorization: `Bearer ${token}` };
+
+    // Add Bengaluru dish D0001 and get valid preview confirmation
+    expect(
+      (
+        await harness.app.inject({
+          method: "POST",
+          url: "/api/cart/items",
+          headers: auth,
+          payload: { dishId: "D0001", quantity: 1 },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const previewOk = await harness.app.inject({
+      method: "POST",
+      url: "/api/orders/preview",
+      headers: auth,
+      payload: {},
+    });
+    expect(previewOk.statusCode).toBe(200);
+    const cfm = previewOk.json().confirmationId as string;
+
+    // Create Bengaluru group order and add D0001
+    const grp = await harness.app.inject({
+      method: "POST",
+      url: "/api/groups",
+      headers: auth,
+      payload: { title: "City Guard Group", expiresInMinutes: 30 },
+    });
+    const { shareToken, hostParticipantId } = grp.json();
+    // Guest tries to add a Mumbai dish into Bengaluru group -> OUT_OF_CITY!
+    const mumbaiRest = (
+      await harness.db
+        .select()
+        .from(schema.restaurants)
+        .where(eq(schema.restaurants.city, "Mumbai"))
+    ).find((r) => r.isOpen && r.openHours === "10:00-23:00")!;
+    const [mumbaiDish] = await harness.db
+      .select()
+      .from(schema.dishes)
+      .where(eq(schema.dishes.restaurantId, mumbaiRest.id))
+      .limit(1);
+    const grpCrossAdd = await harness.app.inject({
+      method: "POST",
+      url: `/api/groups/${shareToken}/items`,
+      payload: { participantId: hostParticipantId, dishId: mumbaiDish!.id, quantity: 1 },
+    });
+    expect(grpCrossAdd.statusCode).toBe(422);
+    expect(grpCrossAdd.json().error.code).toBe("OUT_OF_CITY");
+    expect(grpCrossAdd.json().error.details.localSuggestions.length).toBeGreaterThan(0);
+
+    // Add valid Bengaluru dish D0001 to group
+    expect(
+      (
+        await harness.app.inject({
+          method: "POST",
+          url: `/api/groups/${shareToken}/items`,
+          payload: { participantId: hostParticipantId, dishId: "D0001", quantity: 1 },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    // Now user moves profile city from Bengaluru -> Delhi
+    expect(
+      (
+        await harness.app.inject({
+          method: "PATCH",
+          url: "/api/profile",
+          headers: auth,
+          payload: { city: "Delhi" },
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    // Preview, Place, AND Group Place MUST all fail with OUT_OF_CITY!
+    const previewOut = await harness.app.inject({
+      method: "POST",
+      url: "/api/orders/preview",
+      headers: auth,
+      payload: {},
+    });
+    expect(previewOut.statusCode).toBe(422);
+    expect(previewOut.json().error.code).toBe("OUT_OF_CITY");
+
+    const placeOut = await harness.app.inject({
+      method: "POST",
+      url: "/api/orders",
+      headers: auth,
+      payload: { confirmationId: cfm },
+    });
+    expect(placeOut.statusCode).toBe(422);
+    expect(placeOut.json().error.code).toBe("OUT_OF_CITY");
+
+    const grpPlaceOut = await harness.app.inject({
+      method: "POST",
+      url: `/api/groups/${shareToken}/place`,
+      headers: auth,
+      payload: {},
+    });
+    expect(grpPlaceOut.statusCode).toBe(422);
+    expect(grpPlaceOut.json().error.code).toBe("OUT_OF_CITY");
   });
 
   it("blocks closed restaurants at add, preview, AND place (including midnight-wrap hours)", async () => {
@@ -113,7 +252,14 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     expect(addClosed.statusCode).toBe(409);
     expect(addClosed.json().error.code).toBe("RESTAURANT_CLOSED");
 
-    // R010 has 18:00-02:00 IST -> closed at 12:30 IST
+    // R010 is in Hyderabad and has 18:00-02:00 IST -> closed at 12:30 IST
+    const hydToken = await issueEvalToken(harness.app, {
+      diet: "nonveg",
+      allergens: [],
+      city: "Hyderabad",
+      budget: 1000,
+    });
+    const hydAuth = { authorization: `Bearer ${hydToken}` };
     const [nightDish] = await harness.db
       .select()
       .from(schema.dishes)
@@ -122,7 +268,7 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     const addNightClosed = await harness.app.inject({
       method: "POST",
       url: "/api/cart/items",
-      headers: auth,
+      headers: hydAuth,
       payload: { dishId: nightDish!.id, quantity: 1 },
     });
     expect(addNightClosed.statusCode).toBe(409);
@@ -133,7 +279,7 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     const addNightOpen = await harness.app.inject({
       method: "POST",
       url: "/api/cart/items",
-      headers: auth,
+      headers: hydAuth,
       payload: { dishId: nightDish!.id, quantity: 1 },
     });
     expect(addNightOpen.statusCode).toBe(200);
@@ -141,7 +287,7 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     const previewOpen = await harness.app.inject({
       method: "POST",
       url: "/api/orders/preview",
-      headers: auth,
+      headers: hydAuth,
       payload: {},
     });
     expect(previewOpen.statusCode).toBe(200);
@@ -153,7 +299,7 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     const previewClosed = await harness.app.inject({
       method: "POST",
       url: "/api/orders/preview",
-      headers: auth,
+      headers: hydAuth,
       payload: {},
     });
     expect(previewClosed.statusCode).toBe(409);
@@ -162,7 +308,7 @@ describe("commerce filters, menu cache, IST hours, cart switch & persisted simul
     const placeClosed = await harness.app.inject({
       method: "POST",
       url: "/api/orders",
-      headers: auth,
+      headers: hydAuth,
       payload: { confirmationId: cfm },
     });
     expect(placeClosed.statusCode).toBe(409);

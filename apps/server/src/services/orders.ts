@@ -8,6 +8,7 @@ import {
   checkBudget,
   checkDish,
   computeConfirmationExpiry,
+  createOutOfCityError,
   delayOrderSchedule,
   evaluateConfirmation,
   formatPaise,
@@ -15,6 +16,7 @@ import {
   getNextTransitionAt,
   hashToken,
   isRestaurantOpen,
+  isSameCity,
   rupeesToPaise,
   type City,
   type OrderSchedule,
@@ -23,7 +25,7 @@ import {
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import * as schema from "../db/schema.js";
 import type { AnyPgDb, SafeUser } from "./auth.js";
-import type { CommerceServiceDeps } from "./commerce.js";
+import { getLocalOpenSuggestions, type CommerceServiceDeps } from "./commerce.js";
 import type { OrderEventBus } from "./event-bus.js";
 
 export interface OrderServiceDeps extends CommerceServiceDeps {
@@ -119,6 +121,17 @@ export async function previewOrderForUser(
       "The restaurant for your cart no longer exists.",
       "Clear your cart and select a new restaurant.",
     );
+  }
+
+  if (!isSameCity(user.city, rest.city)) {
+    const localSuggestions = await getLocalOpenSuggestions(deps.db, user.city, now);
+    throw createOutOfCityError({
+      restaurantName: rest.name,
+      restaurantId: rest.id,
+      restaurantCity: rest.city,
+      userCity: user.city,
+      localSuggestions,
+    });
   }
 
   if (!isRestaurantOpen({ isOpen: rest.isOpen, openHours: rest.openHours }, now)) {
@@ -350,6 +363,17 @@ export async function placeOrderForUser(
         "The restaurant in your cart no longer exists.",
         "Clear your cart and choose another restaurant.",
       );
+    }
+
+    if (!isSameCity(user.city, rest.city)) {
+      const localSuggestions = await getLocalOpenSuggestions(tx as unknown as AnyPgDb, user.city, now);
+      throw createOutOfCityError({
+        restaurantName: rest.name,
+        restaurantId: rest.id,
+        restaurantCity: rest.city,
+        userCity: user.city,
+        localSuggestions,
+      });
     }
 
     // Re-check restaurant open hours inside the transaction!

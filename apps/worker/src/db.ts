@@ -14,18 +14,21 @@ import {
   checkDish,
   computeDueTransitions,
   computeExactGroupSplit,
+  createOutOfCityError,
   delayOrderSchedule,
   formatPaise,
   formatUntrustedDescription,
   getNextTransitionAt,
   haversineKm,
   isRestaurantOpen,
+  isSameCity,
   normalizeUserAllergens,
   rupeesToPaise,
   solveGroupMeal,
   type City,
   type Cuisine,
   type Diet,
+  type LocalRestaurantSuggestion,
   type OrderSchedule,
   type OrderStatus,
 } from "@twiggy/core";
@@ -645,6 +648,19 @@ export async function viewCart(db: D1Database, user: SafeUser, now: Date) {
   };
 }
 
+export async function getLocalOpenSuggestions(
+  db: D1Database,
+  city: string,
+  now: Date,
+  limit = 3,
+): Promise<LocalRestaurantSuggestion[]> {
+  const catalog = await getCatalog(db);
+  return (catalog.restaurantsByCity.get(city) ?? [])
+    .filter((r) => isRestaurantOpen({ isOpen: r.is_open === 1, openHours: r.open_hours }, now))
+    .slice(0, limit)
+    .map((r) => ({ id: r.id, name: r.name, cuisine: r.cuisine }));
+}
+
 export async function addToCart(
   db: D1Database,
   user: SafeUser,
@@ -656,8 +672,21 @@ export async function addToCart(
     throw new TwiggyDomainError("DISH_NOT_FOUND", `Dish "${input.dishId}" not found.`, "Use get_menu.");
   }
   const rest = await db.prepare("SELECT * FROM restaurants WHERE id = ?").bind(dishRow.restaurant_id).first<RestaurantRow>();
-  if (!rest || !isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now)) {
-    throw new TwiggyDomainError("RESTAURANT_CLOSED", `${rest?.name ?? dishRow.restaurant_id} is currently closed.`, "Choose an open restaurant.");
+  if (!rest) {
+    throw new TwiggyDomainError("RESTAURANT_NOT_FOUND", `Restaurant "${dishRow.restaurant_id}" not found.`, "Choose a local open restaurant.");
+  }
+  if (!isSameCity(user.city, rest.city)) {
+    const localSuggestions = await getLocalOpenSuggestions(db, user.city, now);
+    throw createOutOfCityError({
+      restaurantName: rest.name,
+      restaurantId: rest.id,
+      restaurantCity: rest.city,
+      userCity: user.city,
+      localSuggestions,
+    });
+  }
+  if (!isRestaurantOpen({ isOpen: rest.is_open === 1, openHours: rest.open_hours }, now)) {
+    throw new TwiggyDomainError("RESTAURANT_CLOSED", `${rest.name} is currently closed.`, "Choose an open restaurant.");
   }
   const dish = mapDishForGuard(dishRow);
   const safety = checkDish(user, dish);
@@ -738,6 +767,17 @@ export async function updateCartItem(
   } else {
     const dishRow = await db.prepare("SELECT * FROM dishes WHERE id = ?").bind(input.dishId).first<DishRow>();
     if (dishRow) {
+      const rest = await db.prepare("SELECT id, name, city FROM restaurants WHERE id = ?").bind(dishRow.restaurant_id).first<Pick<RestaurantRow, "id" | "name" | "city">>();
+      if (!rest || !isSameCity(user.city, rest.city)) {
+        const localSuggestions = await getLocalOpenSuggestions(db, user.city, now);
+        throw createOutOfCityError({
+          restaurantName: rest?.name ?? dishRow.restaurant_id,
+          restaurantId: rest?.id ?? dishRow.restaurant_id,
+          restaurantCity: rest?.city ?? "unknown",
+          userCity: user.city,
+          localSuggestions,
+        });
+      }
       const safety = checkDish(user, mapDishForGuard(dishRow));
       if (!safety.allowed && safety.code) {
         throw new TwiggyDomainError(safety.code, `${dishRow.name} is blocked.`, "Remove it (quantity: 0).");
@@ -773,6 +813,16 @@ export async function previewOrder(
   const cart = await viewCart(db, user, now);
   if (!cart.restaurant || cart.items.length === 0) {
     throw new TwiggyDomainError("CART_EMPTY", "Your cart is empty.", "Call add_to_cart first.");
+  }
+  if (!isSameCity(user.city, cart.restaurant.city)) {
+    const localSuggestions = await getLocalOpenSuggestions(db, user.city, now);
+    throw createOutOfCityError({
+      restaurantName: cart.restaurant.name,
+      restaurantId: cart.restaurant.id,
+      restaurantCity: cart.restaurant.city,
+      userCity: user.city,
+      localSuggestions,
+    });
   }
   if (!cart.restaurant.isOpenNow) {
     throw new TwiggyDomainError("RESTAURANT_CLOSED", `${cart.restaurant.name} is closed.`, "Choose an open restaurant.");
@@ -881,6 +931,16 @@ export async function placeOrder(
   const cart = await viewCart(db, user, now);
   if (!cart.restaurant || cart.items.length === 0) {
     throw new TwiggyDomainError("CART_EMPTY", "Your cart is empty.", "Add items and preview again.");
+  }
+  if (!isSameCity(user.city, cart.restaurant.city)) {
+    const localSuggestions = await getLocalOpenSuggestions(db, user.city, now);
+    throw createOutOfCityError({
+      restaurantName: cart.restaurant.name,
+      restaurantId: cart.restaurant.id,
+      restaurantCity: cart.restaurant.city,
+      userCity: user.city,
+      localSuggestions,
+    });
   }
   if (!cart.restaurant.isOpenNow) {
     throw new TwiggyDomainError("RESTAURANT_CLOSED", `${cart.restaurant.name} closed.`, "Pick an open restaurant.");

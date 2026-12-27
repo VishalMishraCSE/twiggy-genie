@@ -88,7 +88,7 @@ export function createWorkerMcpHandler(
 
       server.registerTool("add_to_cart", {
         title: "Add Dish to Cart",
-        description: "Add a dish by dishId to the authenticated user's cart. Blocks closed restaurants, allergen/diet violations, and cross-restaurant adds unless replaceCart: true.",
+        description: "Add a dish by dishId to the authenticated user's cart. Blocks out-of-city restaurants (with local suggestions), closed restaurants, allergen/diet violations, and cross-restaurant adds unless replaceCart: true.",
         inputSchema: AddToCartInputSchema,
         outputSchema: z.object({ cartId: z.string().nullable(), version: z.number(), restaurant: Loose.nullable(), items: z.array(Loose), pricing: Loose }),
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

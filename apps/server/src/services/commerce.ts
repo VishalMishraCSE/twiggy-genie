@@ -4,13 +4,16 @@ import {
   calculateOrderPricing,
   calculateTravelMinutes,
   checkDish,
+  createOutOfCityError,
   formatUntrustedDescription,
   haversineKm,
   isRestaurantOpen,
+  isSameCity,
   rupeesToPaise,
   type City,
   type Cuisine,
   type EtaOptions,
+  type LocalRestaurantSuggestion,
   type OrderPricingBreakdown,
 } from "@twiggy/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -484,6 +487,30 @@ export async function viewCartForUser(
   };
 }
 
+export async function getLocalOpenSuggestions(
+  db: AnyPgDb,
+  city: string,
+  now: Date,
+  limit = 3,
+): Promise<LocalRestaurantSuggestion[]> {
+  const rows = await db
+    .select({
+      id: schema.restaurants.id,
+      name: schema.restaurants.name,
+      cuisine: schema.restaurants.cuisine,
+      isOpen: schema.restaurants.isOpen,
+      openHours: schema.restaurants.openHours,
+    })
+    .from(schema.restaurants)
+    .where(eq(schema.restaurants.city, city))
+    .orderBy(sql`${schema.restaurants.rating} DESC`, asc(schema.restaurants.id))
+    .limit(20);
+  return rows
+    .filter((r) => isRestaurantOpen({ isOpen: r.isOpen, openHours: r.openHours }, now))
+    .slice(0, limit)
+    .map((r) => ({ id: r.id, name: r.name, cuisine: r.cuisine }));
+}
+
 export async function addToCartForUser(
   deps: CommerceServiceDeps,
   user: SafeUser,
@@ -516,6 +543,18 @@ export async function addToCartForUser(
       `Restaurant "${dishRow.restaurantId}" was not found.`,
       "Choose a dish from an available restaurant.",
     );
+  }
+
+  // 0. Enforce same-city delivery guardrail before adding to cart
+  if (!isSameCity(user.city, restRow.city)) {
+    const localSuggestions = await getLocalOpenSuggestions(deps.db, user.city, now);
+    throw createOutOfCityError({
+      restaurantName: restRow.name,
+      restaurantId: restRow.id,
+      restaurantCity: restRow.city,
+      userCity: user.city,
+      localSuggestions,
+    });
   }
 
   // 1. Check open hours in IST + is_open flag
@@ -671,6 +710,21 @@ export async function updateCartItemForUser(
           `Dish "${input.dishId}" no longer exists.`,
           "Remove it from your cart.",
         );
+      }
+      const [rest] = await tx
+        .select()
+        .from(schema.restaurants)
+        .where(eq(schema.restaurants.id, dish.restaurantId))
+        .limit(1);
+      if (!rest || !isSameCity(user.city, rest.city)) {
+        const localSuggestions = await getLocalOpenSuggestions(deps.db, user.city, now);
+        throw createOutOfCityError({
+          restaurantName: rest?.name ?? dish.restaurantId,
+          restaurantId: rest?.id ?? dish.restaurantId,
+          restaurantCity: rest?.city ?? "unknown",
+          userCity: user.city,
+          localSuggestions,
+        });
       }
       const safety = checkDish(user, dish);
       if (!safety.allowed && safety.code) {
