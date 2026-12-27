@@ -22,6 +22,10 @@ import {
   type GenieFsmState,
 } from "./agent-fsm.js";
 import {
+  executeAtomicSwapLessSpicy,
+  parseSwapLessSpicyRequest,
+} from "./agent-actions.js";
+import {
   DEFAULT_GEMINI_MODEL,
   MANUAL_ORDERING_FALLBACK_MESSAGE,
   MAX_TOOL_CALLS_PER_TURN,
@@ -694,6 +698,73 @@ export class ChatDO extends DurableObject<WorkerEnv> {
               send("token", { text: msg });
               await finish(msg, trace, { provider: "code-guard", model: "deterministic-fsm", inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0, latencyMs: Date.now() - turnStartMs });
             }
+            return;
+          }
+
+          const swapReq = parseSwapLessSpicyRequest(text);
+          if (swapReq.isSwap) {
+            const out = await executeAtomicSwapLessSpicy(callMcp, swapReq.targetHint);
+            for (const c of out.calls) {
+              const uiData = buildCompactUiData(c.tool, c.ok ? c.data : null);
+              const entry = {
+                tool: c.tool,
+                args: c.args,
+                durationMs: c.durationMs,
+                ok: c.ok,
+                summary: c.ok ? "OK" : String(c.data.code ?? "ERROR"),
+                attempts: 1,
+                ...(uiData ? { uiData } : {}),
+              };
+              trace.push(entry);
+              send("tool_result", { entry });
+            }
+            if (out.cartData) send("cart_update", { cart: out.cartData });
+            if (out.previewData) {
+              const status = String(out.previewData.status ?? "");
+              const totalP = Number((out.previewData.pricing as Record<string, unknown> | undefined)?.totalPaise ?? 0);
+              const budgetOk = (out.previewData.budgetCheck as { ok?: boolean } | undefined)?.ok ?? true;
+              if (status === "needs_high_value_confirmation") {
+                gate = {
+                  fsmState: "awaiting_yes",
+                  pendingConfirmationId: null,
+                  pendingCartVersion: null,
+                  pendingTotalPaise: totalP,
+                  pendingNeedsHighValue: true,
+                  pendingNeedsBudgetAck: !budgetOk,
+                  pendingPreviewExpiresAt: null,
+                };
+              } else if (status === "needs_budget_acknowledgement") {
+                gate = {
+                  fsmState: "awaiting_yes",
+                  pendingConfirmationId: null,
+                  pendingCartVersion: null,
+                  pendingTotalPaise: totalP,
+                  pendingNeedsHighValue: false,
+                  pendingNeedsBudgetAck: true,
+                  pendingPreviewExpiresAt: null,
+                };
+              } else if (typeof out.previewData.confirmationId === "string") {
+                gate = {
+                  fsmState: "awaiting_yes",
+                  pendingConfirmationId: out.previewData.confirmationId,
+                  pendingCartVersion: Number(out.previewData.cartVersion ?? 0),
+                  pendingTotalPaise: totalP,
+                  pendingNeedsHighValue: false,
+                  pendingNeedsBudgetAck: false,
+                  pendingPreviewExpiresAt: out.previewData.expiresAt ? new Date(String(out.previewData.expiresAt)) : new Date(Date.now() + 10 * 60_000),
+                };
+              }
+            }
+            send("token", { text: out.reply });
+            await finish(out.reply, trace, {
+              provider: "code-guard",
+              model: "deterministic-atomic-swap",
+              inputTokens: 0,
+              outputTokens: 0,
+              totalTokens: 0,
+              estimatedCostUsd: 0,
+              latencyMs: Date.now() - turnStartMs,
+            });
             return;
           }
 

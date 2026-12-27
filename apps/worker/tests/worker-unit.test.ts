@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  executeAtomicSwapLessSpicy,
+  parseSwapLessSpicyRequest,
+} from "../src/agent-actions.js";
+import {
   MANUAL_ORDERING_FALLBACK_MESSAGE,
   QUOTA_EXHAUSTED_FALLBACK_MESSAGE,
   buildCompactUiData,
@@ -409,5 +413,59 @@ describe("Workers AI 4006 circuit breaker & server-side UI card builder", () => 
       sleepFn: async (ms) => { sleptLong.push(ms); },
     })).rejects.toThrow("GEMINI_HTTP_429");
     expect(sleptLong).toEqual([]);
+  });
+});
+
+describe("atomic dish swap in code (add replacement before removing old dish)", () => {
+  it("adds safe less spicy replacement strictly before removing old item, then previews", async () => {
+    expect(parseSwapLessSpicyRequest("swap the paneer for something less spicy")).toEqual({
+      isSwap: true,
+      targetHint: "paneer",
+    });
+    const order: string[] = [];
+    const out = await executeAtomicSwapLessSpicy(async (tool, args) => {
+      order.push(`${tool}:${JSON.stringify(args)}`);
+      if (tool === "view_cart") {
+        return { ok: true, data: { restaurant: { id: "R073", name: "Tadka Cafe 73" }, items: [{ dishId: "D1801", name: "Aloo Paratha", quantity: 1, spiceLevel: 2 }] } };
+      }
+      if (tool === "get_menu") {
+        return { ok: true, data: { dishes: [{ id: "D1802", name: "Dal Khichdi", spiceLevel: 1, rating: 4.5, safety: { allowed: true } }] } };
+      }
+      if (tool === "add_to_cart") return { ok: true, data: { items: [{ dishId: "D1801" }, { dishId: "D1802" }] } };
+      if (tool === "update_cart_item") return { ok: true, data: { items: [{ dishId: "D1802" }] } };
+      if (tool === "preview_order") return { ok: true, data: { status: "ready_to_place", confirmationId: "c1", pricing: { totalPaise: 24000 } } };
+      return { ok: false, data: {} };
+    }, null);
+    expect(out.swapped).toBe(true);
+    expect(out.reply).toContain("Dal Khichdi");
+    expect(out.reply).not.toMatch(/\bD\d{4}\b/);
+    const addIdx = order.findIndex((s) => s.startsWith("add_to_cart:"));
+    const remIdx = order.findIndex((s) => s.startsWith("update_cart_item:"));
+    expect(addIdx).toBeGreaterThan(-1);
+    expect(remIdx).toBeGreaterThan(addIdx);
+  });
+
+  it("keeps cart untouched when no safe milder replacement exists or add_to_cart fails", async () => {
+    const ops1: string[] = [];
+    const none = await executeAtomicSwapLessSpicy(async (tool) => {
+      ops1.push(tool);
+      if (tool === "view_cart") return { ok: true, data: { restaurant: { id: "R073", name: "Tadka Cafe 73" }, items: [{ dishId: "D1801", name: "Aloo Paratha", quantity: 1, spiceLevel: 2 }] } };
+      if (tool === "get_menu") return { ok: true, data: { dishes: [{ id: "D1809", name: "Peanut Salad", spiceLevel: 0, safety: { allowed: false } }] } };
+      return { ok: true, data: {} };
+    }, null);
+    expect(none.swapped).toBe(false);
+    expect(none.reply).toContain("unchanged");
+    expect(ops1).not.toContain("update_cart_item");
+
+    const ops2: string[] = [];
+    const addFail = await executeAtomicSwapLessSpicy(async (tool) => {
+      ops2.push(tool);
+      if (tool === "view_cart") return { ok: true, data: { restaurant: { id: "R073", name: "Tadka Cafe 73" }, items: [{ dishId: "D1801", name: "Aloo Paratha", quantity: 1, spiceLevel: 2 }] } };
+      if (tool === "get_menu") return { ok: true, data: { dishes: [{ id: "D1802", name: "Dal Khichdi", spiceLevel: 1, rating: 4.5, safety: { allowed: true } }] } };
+      if (tool === "add_to_cart") return { ok: false, data: { code: "ALLERGEN_BLOCKED", message: "blocked" } };
+      return { ok: true, data: {} };
+    }, null);
+    expect(addFail.swapped).toBe(false);
+    expect(ops2).not.toContain("update_cart_item");
   });
 });
