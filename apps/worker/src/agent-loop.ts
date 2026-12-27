@@ -271,6 +271,25 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
   ]);
 }
 
+export function stripRawDishIds(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/\s*[(\[]\s*(?:dish\s+)?(?:id\s*[:#]?\s*)?D\d{4}\s*[)\]]/gi, "")
+    .replace(/([(\[])\s*D\d{4}\s*[,;:]\s*/gi, "$1")
+    .replace(/\s*[,;]\s*(?:id\s*[:#]?\s*)?D\d{4}(?=\s*[)\]])/gi, "")
+    .replace(/\b(?:dish\s+)?id\s*[:#]?\s*D\d{4}\b/gi, "")
+    .replace(/[,;]\s*D\d{4}\b/gi, "")
+    .replace(/\s*[—–-]\s*D\d{4}\b/gi, "")
+    .replace(/\bD\d{4}\b/gi, "")
+    .replace(/\(\s*[,;:]?\s*\)/g, "")
+    .replace(/\[\s*[,;:]?\s*\]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/,\s*\./g, ".")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function buildFinalSummaryFromTrace(
   collectedToolResults: Array<{ name: string; result: Record<string, unknown> }>,
 ): string {
@@ -285,7 +304,7 @@ function buildFinalSummaryFromTrace(
     }
     if (r.name === "get_menu" && Array.isArray(r.result.dishes)) {
       for (const d of (r.result.dishes as Array<Record<string, unknown>>).filter((x) => (x.safety as { allowed?: boolean } | undefined)?.allowed).slice(0, 4)) {
-        dishes.push(`${String(d.name)} (${String(d.id)}, ₹${String(d.priceRupees ?? "?")})`);
+        dishes.push(`${String(d.name)} (₹${String(d.priceRupees ?? "?")})`);
       }
     }
   }

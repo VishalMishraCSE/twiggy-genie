@@ -43,6 +43,7 @@ import {
   isGeminiQuotaError,
   isQuotaSkipActive,
   isWorkersAiQuotaError,
+  stripRawDishIds,
   runWorkersAiAgentLoop,
   type StaticToolDef,
 } from "./agent-loop.js";
@@ -552,16 +553,17 @@ export class ChatDO extends DurableObject<WorkerEnv> {
           }
         };
         const finish = async (reply: string, trace: Array<Record<string, unknown>>, usage: Record<string, unknown>) => {
+          const cleanReply = stripRawDishIds(reply);
           await persistConv(gate);
           await db.prepare(
             "INSERT INTO conversation_messages (id, conversation_id, role, content, tool_trace_json, fsm_state_snapshot, created_at) VALUES (?, ?, 'assistant', ?, ?, ?, ?)",
-          ).bind(crypto.randomUUID(), convId, reply, JSON.stringify(trace), gate.fsmState, new Date().toISOString()).run();
+          ).bind(crypto.randomUUID(), convId, cleanReply, JSON.stringify(trace), gate.fsmState, new Date().toISOString()).run();
           send("state_update", {
             fsmState: gate.fsmState,
             awaitingHighValue: gate.pendingNeedsHighValue,
             hasPendingConfirmation: Boolean(gate.pendingConfirmationId),
           });
-          send("done", { reply, fsmState: gate.fsmState, toolTrace: trace, usage, requestId });
+          send("done", { reply: cleanReply, fsmState: gate.fsmState, toolTrace: trace, usage, requestId });
         };
 
         send("conversation", { conversationId: convId, requestId });
@@ -1090,6 +1092,8 @@ export class ChatDO extends DurableObject<WorkerEnv> {
           if (gate.pendingNeedsHighValue && gate.pendingTotalPaise) {
             reply = ensureHighValueWarningText(reply, gate.pendingTotalPaise, true);
           }
+
+          reply = stripRawDishIds(reply);
 
           const tokensEstimated = succeeded && inputTokens === 0 && outputTokens === 0;
           if (tokensEstimated) {

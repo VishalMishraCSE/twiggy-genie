@@ -21,6 +21,7 @@ import {
   parseRetryAfterMs,
   runWorkersAiAgentLoop,
   stripNullToolArgs,
+  stripRawDishIds,
 } from "../src/agent-loop.js";
 import {
   TARGET_PBKDF2_ITERATIONS,
@@ -541,5 +542,17 @@ describe("deterministic preview_order & high-value > ₹2,000 warning text", () 
     // Also appends warning if an LLM reply omits it
     expect(ensureHighValueWarningText("Preview ready.", 227850, true)).toMatch(/two separate confirmations/i);
     expect(ensureHighValueWarningText("Total ₹500.", 50000, false)).toBe("Total ₹500.");
+  });
+});
+
+describe("stripRawDishIds", () => {
+  it("removes raw D0001-style dish IDs without damaging names, prices, or punctuation", () => {
+    expect(
+      stripRawDishIds("Try Mysore Masala Dosa (D2707, ₹272), Aloo Paratha (D2710), or Idli [D2714]."),
+    ).toBe("Try Mysore Masala Dosa (₹272), Aloo Paratha, or Idli.");
+    expect(stripRawDishIds("Added Dal Tadka — D0042 for ₹180.")).toBe("Added Dal Tadka for ₹180.");
+    expect(stripRawDishIds("No raw IDs here: ₹1,995.00 from Tadka Cafe 73.")).toBe(
+      "No raw IDs here: ₹1,995.00 from Tadka Cafe 73.",
+    );
   });
 });
