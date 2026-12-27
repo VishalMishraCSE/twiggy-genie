@@ -6,6 +6,66 @@ export type McpCallFn = (
 const SWAP_LESS_SPICY_RE =
   /\b(swap|replace|switch|change)\b.{0,50}\b(less\s+spicy|milder|mild|not\s+as\s+spicy|kam\s+teekha|kam\s+tikha|lower\s+spice)\b/i;
 
+const PREVIEW_INTENT_RE =
+  /^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:(?:show|give|get)\s+(?:me\s+)?(?:(?:the|my)\s+)?)?(?:order\s+preview|preview(?:\s+(?:my|the)\s+order|\s+order|\s+cart|\s+bill|\s+it)?|checkout\s+preview|bill)\s*(?:please|plz)?[.!?]*\s*$/i;
+
+export function isPreviewOrderRequest(text: string): boolean {
+  return PREVIEW_INTENT_RE.test(text);
+}
+
+export function ensureHighValueWarningText(reply: string, totalPaise: number, needsHighValue: boolean): string {
+  if (!needsHighValue) return reply;
+  if (/two\s+(?:separate\s+)?confirmations?/i.test(reply)) return reply;
+  const note = `Because the total (${formatPaiseShort(totalPaise)}) is above ₹2,000, two separate confirmations are needed before placing this order.`;
+  return reply.trim() ? `${reply.trim()}\n\n${note}` : note;
+}
+
+export async function executePreviewOrder(
+  callMcp: McpCallFn,
+): Promise<{
+  reply: string;
+  calls: Array<{ tool: string; args: Record<string, unknown>; ok: boolean; data: Record<string, unknown>; durationMs: number }>;
+  previewData?: Record<string, unknown>;
+}> {
+  const t0 = Date.now();
+  const res = await callMcp("preview_order", {});
+  const calls = [{ tool: "preview_order", args: {}, ok: res.ok, data: res.data, durationMs: Date.now() - t0 }];
+  if (!res.ok) {
+    return {
+      reply: `Could not preview your order (${String(res.data.message ?? res.data.code ?? "cart is empty")}). Add a safe dish first.`,
+      calls,
+    };
+  }
+  const rest = (res.data.restaurant ?? {}) as Record<string, unknown>;
+  const pricing = (res.data.pricing ?? {}) as Record<string, unknown>;
+  const totalP = Number(pricing.totalPaise ?? 0);
+  const restName = String(rest.name ?? "your restaurant");
+  const eta = typeof rest.etaMinutes === "number" ? ` (ETA ~${rest.etaMinutes} min)` : "";
+  const status = String(res.data.status ?? "");
+  const needsHv = status === "needs_high_value_confirmation" || Boolean(pricing.needsHighValueConfirmation);
+  const needsBudget = status === "needs_budget_acknowledgement";
+
+  if (needsHv) {
+    return {
+      reply: `Order preview ready from ${restName}, total ${formatPaiseShort(totalP)}${eta}. Because the total is above ₹2,000, two separate confirmations are needed before placing this order. Reply "yes" for confirmation 1 of 2 (or click Confirm).`,
+      calls,
+      previewData: res.data,
+    };
+  }
+  if (needsBudget) {
+    return {
+      reply: `Order preview ready from ${restName}, total ${formatPaiseShort(totalP)}${eta}. This is over your budget — reply "yes" to acknowledge and get a confirmation preview.`,
+      calls,
+      previewData: res.data,
+    };
+  }
+  return {
+    reply: `Order preview ready from ${restName}, total ${formatPaiseShort(totalP)}${eta}. Reply "yes" (or click Confirm) to place this order.`,
+    calls,
+    previewData: res.data,
+  };
+}
+
 const QTY_WORDS: Record<string, number> = {
   one: 1,
   two: 2,
@@ -113,7 +173,10 @@ export function parseSwapLessSpicyRequest(text: string): { isSwap: boolean; targ
 
 function formatPaiseShort(paise: number): string {
   const rs = paise / 100;
-  return Number.isInteger(rs) ? `₹${rs}` : `₹${rs.toFixed(2)}`;
+  return `₹${rs.toLocaleString("en-IN", {
+    minimumFractionDigits: Number.isInteger(rs) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 /**

@@ -22,8 +22,11 @@ import {
   type GenieFsmState,
 } from "./agent-fsm.js";
 import {
+  ensureHighValueWarningText,
   executeAtomicSwapLessSpicy,
+  executePreviewOrder,
   executeQuantityEditAndPreview,
+  isPreviewOrderRequest,
   parseQuantityEditRequest,
   parseSwapLessSpicyRequest,
 } from "./agent-actions.js";
@@ -797,6 +800,22 @@ export class ChatDO extends DurableObject<WorkerEnv> {
             }
           }
 
+          if (isPreviewOrderRequest(text)) {
+            const out = await executePreviewOrder(callMcp);
+            emitActionResult(out.calls, undefined, out.previewData);
+            send("token", { text: out.reply });
+            await finish(out.reply, trace, {
+              provider: "code-guard",
+              model: "deterministic-preview",
+              inputTokens: 0,
+              outputTokens: 0,
+              totalTokens: 0,
+              estimatedCostUsd: 0,
+              latencyMs: Date.now() - turnStartMs,
+            });
+            return;
+          }
+
           // Build tool-returned dishId allow-list + in-flight safe-read deduplication
           const allowedDishIds = new Set<string>();
           const recordIdsFromText = (s: string) => {
@@ -1066,6 +1085,10 @@ export class ChatDO extends DurableObject<WorkerEnv> {
             reply = quotaHit ? QUOTA_EXHAUSTED_FALLBACK_MESSAGE : MANUAL_ORDERING_FALLBACK_MESSAGE;
             usedProvider = "manual-fallback";
             usedModel = "unavailable";
+          }
+
+          if (gate.pendingNeedsHighValue && gate.pendingTotalPaise) {
+            reply = ensureHighValueWarningText(reply, gate.pendingTotalPaise, true);
           }
 
           const tokensEstimated = succeeded && inputTokens === 0 && outputTokens === 0;

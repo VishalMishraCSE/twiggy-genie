@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  ensureHighValueWarningText,
   executeAtomicSwapLessSpicy,
+  executePreviewOrder,
   executeQuantityEditAndPreview,
+  isPreviewOrderRequest,
   parseQuantityEditRequest,
   parseSwapLessSpicyRequest,
 } from "../src/agent-actions.js";
@@ -510,5 +513,33 @@ describe("quantity edit and re-preview ('yes but make it two')", () => {
   it("defers when cart is empty so Genie asks which dish", async () => {
     const out = await executeQuantityEditAndPreview(async () => ({ ok: true, data: { items: [] } }), { quantity: 2, isDouble: false });
     expect(out.handled).toBe(false);
+  });
+});
+
+describe("deterministic preview_order & high-value > ₹2,000 warning text", () => {
+  it("always calls preview_order and explicitly states two confirmations are needed above ₹2,000", async () => {
+    expect(isPreviewOrderRequest("preview my order")).toBe(true);
+    expect(isPreviewOrderRequest("show bill")).toBe(true);
+    expect(isPreviewOrderRequest("add dosa and preview")).toBe(false);
+
+    const called: string[] = [];
+    const out = await executePreviewOrder(async (tool) => {
+      called.push(tool);
+      return {
+        ok: true,
+        data: {
+          status: "needs_high_value_confirmation",
+          restaurant: { name: "Sweet House 6", etaMinutes: 35 },
+          pricing: { totalPaise: 227850, needsHighValueConfirmation: true },
+        },
+      };
+    });
+    expect(called).toEqual(["preview_order"]);
+    expect(out.reply).toMatch(/two separate confirmations/i);
+    expect(out.reply).toContain("₹2,278.50");
+
+    // Also appends warning if an LLM reply omits it
+    expect(ensureHighValueWarningText("Preview ready.", 227850, true)).toMatch(/two separate confirmations/i);
+    expect(ensureHighValueWarningText("Total ₹500.", 50000, false)).toBe("Total ₹500.");
   });
 });
